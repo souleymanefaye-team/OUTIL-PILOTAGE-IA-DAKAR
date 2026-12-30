@@ -2,14 +2,17 @@
  * Point d'entrée Worker pour outil-pilotage-ia-dakar.
  *
  * Le dépôt était structuré comme un projet Pages (functions/api/*.js + public/).
- * Ce fichier fait le pont : il route /api/* vers les handlers existants de
- * `functions/api/` et délègue tout le reste aux assets statiques de ./public.
+ * Ce fichier fait le pont : il route /api/* vers les handlers de `functions/api/`
+ * et délègue tout le reste aux assets statiques de ./public.
  */
 
 import * as login from "../functions/api/login.js";
 import * as logout from "../functions/api/logout.js";
 import * as session from "../functions/api/session.js";
 import * as indicators from "../functions/api/indicators.js";
+import * as data from "../functions/api/data.js";
+import * as ief from "../functions/api/ief.js";
+import * as etab from "../functions/api/etab.js";
 
 const ROUTES = {
   "/api/login": login,
@@ -17,8 +20,15 @@ const ROUTES = {
   "/api/session": session,
   // Alias : d'anciennes versions de la page appellent /api/me
   "/api/me": session,
-  "/api/indicators": indicators
+  "/api/indicators": indicators,
+  "/api/data": data
 };
+
+// Routes dynamiques : /api/ief/:id, /api/etab/:id
+const DYNAMIC = [
+  { prefix: "/api/ief/", mod: ief },
+  { prefix: "/api/etab/", mod: etab }
+];
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -35,18 +45,32 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
+    const context = {
+      request,
+      env,
+      ctx,
+      params: {},
+      waitUntil: (p) => ctx.waitUntil(p),
+      next: () => env.ASSETS.fetch(request)
+    };
+
     const mod = ROUTES[path];
     if (mod) {
-      const context = {
-        request,
-        env,
-        ctx,
-        params: {},
-        waitUntil: (p) => ctx.waitUntil(p),
-        next: () => env.ASSETS.fetch(request)
-      };
       if (typeof mod.onRequest === "function") return mod.onRequest(context);
       return json({ error: "Route non implémentée." }, 501);
+    }
+
+    for (const d of DYNAMIC) {
+      if (path.startsWith(d.prefix)) {
+        context.params.id = decodeURIComponent(path.slice(d.prefix.length));
+        const m = request.method;
+        const fn =
+          m === "PUT" ? d.mod.onRequestPut :
+          m === "DELETE" ? d.mod.onRequestDelete :
+          m === "GET" ? d.mod.onRequestGet : null;
+        if (fn) return fn(context);
+        return json({ error: "Méthode non autorisée." }, 405);
+      }
     }
 
     if (path === "/api" || path.startsWith("/api/")) {
