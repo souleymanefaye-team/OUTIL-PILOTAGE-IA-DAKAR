@@ -161,7 +161,10 @@ async function diagnostic(db, u) {
 
 async function quantum(db, u, m, b, body) {
   if (m === "GET" && !b) {
-    const { results } = await db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'qh' AND deleted = 0").all();
+    // Cloisonnement : chaque IEF ne voit que son propre tableau ; l'administration voit tout.
+    const all = ["admin", "ia", "pl", "b:qh"].includes(u.profil), own = /^[ia]:/.test(u.profil) ? u.profil.slice(2) : null;
+    if (!all && !own) return J({ items: [] });
+    const { results } = await (own ? db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'qh' AND deleted = 0 AND ief = ?").bind(own) : db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'qh' AND deleted = 0")).all();
     return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} return { id: x.id, an: x.an, t: x.com, ief: x.ief, st: x.st === "valide" ? "valide" : "saisi", par: x.par, ts: x.ts, d }; }) });
   }
   if (!b) return E(405, "Méthode non autorisée");
