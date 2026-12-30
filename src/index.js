@@ -25,7 +25,9 @@ const ROUTES = {
   "/api/me": session,
   "/api/indicators": indicators,
   "/api/data": data,
-  "/api/dipe": dipe
+  "/api/dipe": dipe,
+  "/api/version": version
+
 };
 
 // Routes dynamiques : /api/ief/:id, /api/etab/:id, /api/dipe/:id
