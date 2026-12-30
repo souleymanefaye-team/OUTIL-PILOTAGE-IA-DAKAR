@@ -1,5 +1,6 @@
 // API de la plateforme (Cloudflare Pages Functions + base D1). Authentification, droits et validation côté serveur.
 import C from "../../src/config.js";
+import { KEYS as DK, dipeCheck } from "../../src/dipe.js";
 import { hashPw, checkPw, token, sha256 } from "../../src/crypto.js";
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
@@ -87,6 +88,33 @@ async function users(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
+async function dipe(db, u, m, b, body) {
+  if (m === "GET" && !b) {
+    const { results } = await db.prepare("SELECT id, an, ief, data, par, ts FROM dipe_syntheses").all();
+    return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} const st = d._st === "valide" ? "valide" : "saisi"; delete d._st; return { id: x.id, an: x.an, ief: x.ief, st, par: x.par, ts: x.ts, d }; }) });
+  }
+  if (!b) return E(405, "Méthode non autorisée");
+  if (m === "PUT") {
+    const { an, ief } = body, d = body.d || {};
+    if (!/^\d{4}-\d{4}$/.test(String(an)) || !C.IEF.includes(ief) || b !== "dipe_" + an + "_" + C.IEF.indexOf(ief)) return E(400, "Données invalides");
+    const st = body.st === "valide" ? "valide" : "saisi";
+    if (!(st === "valide" ? vr(u, "dipe", ief) : wr(u, "dipe", ief))) return E(403, "Droits insuffisants");
+    const ex = await db.prepare("SELECT data FROM dipe_syntheses WHERE id = ?").bind(b).first();
+    if (ex) { let o = {}; try { o = JSON.parse(ex.data); } catch (e) {} if (o._st === "valide" && !vr(u, "dipe", ief)) return E(403, "Fiche validée : modification réservée à l'inspecteur ou au chargé de bureau"); }
+    const o = {}; for (const k of DK) { if (!num(d[k])) return E(400, "Valeur invalide : " + k); o[k] = d[k]; }
+    const err = dipeCheck(o); if (err.length) return E(400, err[0]);
+    o._st = st;
+    await db.prepare("INSERT INTO dipe_syntheses(id, an, ief, data, par, ts) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, par = excluded.par, ts = excluded.ts").bind(b, an, ief, JSON.stringify(o), u.email, now()).run();
+    return J({ ok: 1 });
+  }
+  if (m === "DELETE") {
+    const x = await db.prepare("SELECT ief FROM dipe_syntheses WHERE id = ?").bind(b).first();
+    if (!x) return J({ ok: 1 }); if (!vr(u, "dipe", x.ief)) return E(403, "Droits insuffisants");
+    await db.prepare("DELETE FROM dipe_syntheses WHERE id = ?").bind(b).run(); return J({ ok: 1 });
+  }
+  return E(405, "Méthode non autorisée");
+}
+
 export async function onRequest({ request, env }) {
   const db = env.DB; if (!db) return E(500, "Base de données non liée : le binding « DB » est manquant");
   const url = new URL(request.url), [a, b] = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean), m = request.method;
@@ -104,6 +132,7 @@ export async function onRequest({ request, env }) {
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil });
     if (a === "users") return await users(db, u, m, b, body);
+    if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
       const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?`).bind(since)));
