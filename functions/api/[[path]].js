@@ -16,9 +16,12 @@ const etId = (r, i, n) => [r, C.IEF.indexOf(i), C.hs(n)].join("_");
 const cookie = (v, age, url) => `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}` + (url.protocol === "https:" ? "; Secure" : "");
 
 async function session(db, request) {
-  const tk = (request.headers.get("Cookie") || "").split(";").map(s => s.trim()).find(s => s.startsWith("sid="));
-  if (!tk) return null; const th = await sha256(tk.slice(4));
-  const u = await db.prepare("SELECT u.id, u.email, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1").bind(th, now()).first();
+  // Accepte le cookie du login actuel (ief_session, exp en secondes) et l'ancien (sid, exp en ms).
+  const ck = (request.headers.get("Cookie") || "").split(";").map(s => s.trim());
+  const nw = ck.find(s => s.startsWith("ief_session=")), ol = ck.find(s => s.startsWith("sid="));
+  const tk = nw ? nw.slice(12) : ol ? ol.slice(4) : null; if (!tk) return null;
+  const th = await sha256(tk), exp = nw ? Math.floor(now() / 1000) : now();
+  const u = await db.prepare("SELECT u.id, u.email, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1").bind(th, exp).first();
   return u ? { ...u, th } : null;
 }
 async function login(db, request, body, url) {
