@@ -7,8 +7,8 @@ const RUBRIQUES = [
   { key: "pilotage", fiche: "Pilotage",          title: "Pilotage",          sub: "Effectif total",                    aliases: ["pilotage"] },
   { key: "dipe",     fiche: "DIPE",              title: "DIPE",              sub: "Taux brut de préscolarisation (%)", aliases: ["dipe"], source: "dipe_syntheses" },
   { key: "element",  fiche: "Élémentaire",       title: "Élémentaire",       sub: "Élèves par classe",                 aliases: ["elementaire", "element"] },
-  { key: "fond",     fiche: "Cycle fondamental", title: "Cycle fondamental", sub: "Élèves par classe",                 aliases: ["fondamental", "cycle fondamental", "fond"] },
-  { key: "second",   fiche: "Secondaire",        title: "Secondaire",        sub: "Élèves par classe",                 aliases: ["secondaire", "second"] },
+  { key: "fond",     fiche: "Moyen",             title: "Moyen",             sub: "Collèges (6e à 3e)",                    aliases: ["cf", "moyen", "fondamental", "cycle fondamental", "fond"] },
+  { key: "second",   fiche: "Moyen Secondaire", title: "Moyen Secondaire", sub: "Lycées cycle long et court",                 aliases: ["sec", "moyen secondaire", "secondaire", "second"] },
   { key: "daara",    fiche: "Daara / EBJA",      title: "Daara / EBJA",      sub: "Apprentis par facilitateur",        aliases: ["daara", "ebja", "daara / ebja", "daara/ebja"] },
   { key: "complet",  fiche: "Complétude",        title: "Complétude",        sub: "Fiches reçues",                     aliases: ["completude", "complet"] },
   { key: "parite",   fiche: "Parité F/G",        title: "Parité F/G",        sub: "Indice global",                     aliases: ["parite", "parite f/g", "parite fg"] }
