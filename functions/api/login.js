@@ -161,7 +161,7 @@ export async function onRequestPost({ request, env }) {
         role: user.profil,
         nom: displayName || user.email,
         ief: user.ief || null,
-        redirect: "/accueil"
+         redirect: "/tableau-de-bord"
       },
       200,
       { "Set-Cookie": sessionCookie(session.token, session.maxAge) }
