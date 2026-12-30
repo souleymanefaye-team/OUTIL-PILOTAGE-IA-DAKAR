@@ -13,3 +13,5 @@ Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{co
 IEF de l'Académie : Dakar-Plateau, Grand Dakar, Almadies, Parcelles Assainies (`src/config.js`).
 
 Migrations récentes : `0006_etab_district_commune.sql` (import Excel) et `0007_etab_statut.sql` (statut public / privé / communautaire). Paramètres › Diagnostic indique celles qui manquent.
+
+Migration `0008_droits_audit.sql` : droits par utilisateur, mot de passe provisoire obligatoire à changer, dernière connexion, journal d'activité et options générales (domaine e-mail, longueur du mot de passe, durée de session, année par défaut). À appliquer avec `npm run db:distante` ; sans elle, la plateforme continue de fonctionner avec les droits des profils et affiche un avertissement dans Paramètres.

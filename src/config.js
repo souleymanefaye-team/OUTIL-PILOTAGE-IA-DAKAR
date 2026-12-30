@@ -30,4 +30,5 @@ const GEO={
 const F={"dipe":["sp","spv","g","f","ed","edf","pop"],"elem":["cl","g","f","ens","ensq","red","ab","cand","adm"],"cf":["cl","g","f","ens","ensq","red","ab","cand","adm"],"sec":["cl","g","f","ens","ensq","red","ab","cand","adm"],"daara":["dm","ce","g","f","fac","facf","cert"]};
 const U={"elem":1,"cf":1,"sec":1};
 const hs=s=>{let k=0;for(const ch of s)k=(k*31+ch.charCodeAt(0))|0;return (k>>>0).toString(36)};
-export default {GEO,IEF:Object.keys(GEO),F,U,hs};
+const MAIL_DOMAIN="education.sn";
+export default {GEO,IEF:Object.keys(GEO),F,U,hs,MAIL_DOMAIN};

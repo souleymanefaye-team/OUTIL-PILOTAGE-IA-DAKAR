@@ -41,12 +41,23 @@ export async function onRequestGet({ request, env }) {
     const tokenHash = bytesToHex(new Uint8Array(digest));
     const now = Math.floor(Date.now() / 1000);
 
-    const row = await env.DB.prepare(
-      `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif
-         FROM sessions s
-         JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = ? AND s.exp > ?`
-    ).bind(tokenHash, now).first();
+    let row;
+    try {
+      row = await env.DB.prepare(
+        `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif, u.droits, u.must_change
+           FROM sessions s
+           JOIN users u ON u.id = s.user_id
+          WHERE s.token_hash = ? AND s.exp > ?`
+      ).bind(tokenHash, now).first();
+    } catch (e) {
+      // Migration 0008 non appliquée : lecture sans droits supplémentaires.
+      row = await env.DB.prepare(
+        `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif
+           FROM sessions s
+           JOIN users u ON u.id = s.user_id
+          WHERE s.token_hash = ? AND s.exp > ?`
+      ).bind(tokenHash, now).first();
+    }
 
     if (!row || Number(row.actif) !== 1) {
       return json(
@@ -65,7 +76,9 @@ export async function onRequestGet({ request, env }) {
         email: row.email,
         role: row.profil,
         nom: displayName || row.email,
-        ief: row.ief || null
+        ief: row.ief || null,
+        droits: (() => { try { const a = JSON.parse(row.droits || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } })(),
+        mustChange: Number(row.must_change) === 1
       }
     });
   } catch (error) {

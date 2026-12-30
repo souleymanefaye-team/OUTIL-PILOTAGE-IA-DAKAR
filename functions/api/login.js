@@ -150,8 +150,13 @@ export async function onRequestPost({ request, env }) {
     const ok = await verifyPassword(password, user.hash);
     if (!ok) return invalid();
 
-    const ttl = remember ? SESSION_TTL_LONG : SESSION_TTL;
+    let ttl = remember ? SESSION_TTL_LONG : SESSION_TTL;
+    try {
+      const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k IN ('session_h', 'remember_j')").all();
+      for (const r of results) { const n = parseInt(r.v, 10); if (r.k === "session_h" && !remember && n >= 1 && n <= 24) ttl = n * 3600; if (r.k === "remember_j" && remember && n >= 1 && n <= 90) ttl = n * 86400; }
+    } catch (e) { /* migration 0008 non appliquée : durées par défaut */ }
     const session = await createSession(env, user.id, ttl);
+    try { await env.DB.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(Date.now(), user.id).run(); } catch (e) { /* migration 0008 non appliquée */ }
 
     const displayName = [user.prenom, user.nom].filter(Boolean).join(" ").trim();
 
