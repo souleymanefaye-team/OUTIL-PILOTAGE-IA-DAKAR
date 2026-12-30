@@ -7,7 +7,6 @@ const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, h
 const E = (s, m) => J({ error: m }, s);
 const now = () => Date.now(), RUB = Object.keys(C.F);
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
-const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const adm = u => u.profil === "admin";
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r;        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i;                             // saisit
@@ -63,11 +62,11 @@ async function putFiche(db, u, id, b) {
 
 async function users(db, u, m, b, body) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
-  if (!b && m === "GET") { const { results } = await db.prepare("SELECT id, email, profil, actif, prenom, nom, telephone FROM users ORDER BY email").all(); return J({ users: results.map(x => ({ ...x, actif: !!x.actif })) }); }
+  if (!b && m === "GET") { const { results } = await db.prepare("SELECT id, email, profil, actif FROM users ORDER BY email").all(); return J({ users: results.map(x => ({ ...x, actif: !!x.actif })) }); }
   if (!b && m === "POST") {
     const email = String(body.email || "").trim().toLowerCase();
     if (!/^[^\s\/]{3,80}$/.test(email) || String(body.password || "").length < 8 || !okProfil(body.profil)) return E(400, "Identifiant (3 à 80 caractères, sans espace), mot de passe (8 caractères min.) ou profil invalide");
-    try { await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone) VALUES(?, ?, ?, 1, ?, ?, ?, ?)").bind(email, body.profil, await hashPw(String(body.password)), now(), txt(body.prenom), txt(body.nom), txt(body.telephone)).run(); }
+    try { await db.prepare("INSERT INTO users(email, profil, hash, actif, created) VALUES(?, ?, ?, 1, ?)").bind(email, body.profil, await hashPw(String(body.password)), now()).run(); }
     catch (e) { return E(409, "Adresse déjà utilisée"); }
     return J({ ok: 1 });
   }
@@ -78,16 +77,11 @@ async function users(db, u, m, b, body) {
     if (body.profil !== undefined && !okProfil(body.profil)) return E(400, "Profil invalide");
     if (body.password !== undefined && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
     const st = [];
-    if (body.email !== undefined) { const em = String(body.email).trim().toLowerCase(); if (!/^[^\s\/]{3,80}$/.test(em)) return E(400, "Identifiant invalide (3 à 80 caractères, sans espace)"); st.push(db.prepare("UPDATE users SET email = ? WHERE id = ?").bind(em, id)); }
-    if (body.prenom !== undefined || body.nom !== undefined || body.telephone !== undefined) {
-      const cur = await db.prepare("SELECT prenom, nom, telephone FROM users WHERE id = ?").bind(id).first(); if (!cur) return E(404, "Utilisateur introuvable");
-      st.push(db.prepare("UPDATE users SET prenom = ?, nom = ?, telephone = ? WHERE id = ?").bind(body.prenom !== undefined ? txt(body.prenom) : cur.prenom, body.nom !== undefined ? txt(body.nom) : cur.nom, body.telephone !== undefined ? txt(body.telephone) : cur.telephone, id));
-    }
     if (body.profil !== undefined) st.push(db.prepare("UPDATE users SET profil = ? WHERE id = ?").bind(body.profil, id));
     if (body.actif !== undefined) st.push(db.prepare("UPDATE users SET actif = ? WHERE id = ?").bind(body.actif ? 1 : 0, id));
     if (body.password !== undefined) st.push(db.prepare("UPDATE users SET hash = ? WHERE id = ?").bind(await hashPw(String(body.password)), id));
     if (body.actif === false || (body.password !== undefined && !self)) st.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id));
-    if (st.length) { try { await db.batch(st); } catch (e) { return E(409, "Identifiant déjà utilisé"); } }
+    if (st.length) await db.batch(st);
     return J({ ok: 1 });
   }
   if (m === "DELETE") { if (self) return E(403, "Vous ne pouvez pas supprimer votre propre compte"); await db.batch([db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id), db.prepare("DELETE FROM users WHERE id = ?").bind(id)]); return J({ ok: 1 }); }
