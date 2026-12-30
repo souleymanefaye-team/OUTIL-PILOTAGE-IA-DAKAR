@@ -6,6 +6,24 @@
  * et délègue tout le reste aux assets statiques de ./public.
  */
 
+  import * as etab from "../functions/api/etab.js";
++ import * as dipe from "../functions/api/dipe.js";
+
+  const ROUTES = {
+    …
+    "/api/indicators": indicators,
+-   "/api/data": data
++   "/api/data": data,
++   "/api/dipe": dipe
+  };
+
+  const DYNAMIC = [
+    { prefix: "/api/ief/", mod: ief },
+-   { prefix: "/api/etab/", mod: etab }
++   { prefix: "/api/etab/", mod: etab },
++   { prefix: "/api/dipe/", mod: dipe }
+  ];
+
 import * as login from "../functions/api/login.js";
 import * as logout from "../functions/api/logout.js";
 import * as session from "../functions/api/session.js";
