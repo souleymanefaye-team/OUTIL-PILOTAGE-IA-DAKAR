@@ -516,13 +516,15 @@ function bindPhMain(){bindYear();$("#pqt").onchange=function(){S.pq=this.value;S
 function pharesIssues(d){var out=[],N=["ci","cp","ce1","ce2","cm1","cm2"];["g","l","m"].forEach(function(s){["pu","np"].forEach(function(p){N.forEach(function(n){["g","f"].forEach(function(c){var ka=s+"_a_"+p+"_"+n+"_"+c,ke=s+"_e_"+p+"_"+n+"_"+c,km=s+"_m_"+p+"_"+n+"_"+c,A=d[ka]||0,E=d[ke]||0,M=d[km]||0;if(E>A)out.push({s:s,keys:[ka,ke]});if(M>E)out.push({s:s,keys:[ke,km]})})})})});return out}
 function phPrev(an,t,i){var ti=QT.map(function(x){return x[0]}).indexOf(t),y=+an.slice(0,4);var pa=ti>0?an:(y-1)+"-"+y,pt=ti>0?QT[ti-1][0]:"T3";return phRec(pa,pt,i)}
 function phTotEff(D,s){var t=0;PHN.forEach(function(n){t+=phCalc(D,s,"a","tot",n[0],"t")});return t}
-function phWarn(d,prev){var w=[],L={g:"En global",l:"Langue et communication",m:"Mathématiques"},PL={pu:"Public",np:"Non public"},bad=[];
- PHN.forEach(function(n){["pu","np"].forEach(function(p){var ref=null,diff=false;["g","l","m"].forEach(function(s){var g=phCalc(d,s,"a",p,n[0],"g"),f=phCalc(d,s,"a",p,n[0],"f");if(g+f===0)return;var v=g+"/"+f;if(ref===null)ref=v;else if(v!==ref)diff=true});if(diff)w.push("Effectif "+n[1]+" — "+PL[p]+" : différent d’une matière à l’autre (le nombre d’élèves devrait être identique).")})});
- ["g","l","m"].forEach(function(s){PHN.forEach(function(n){["pu","np"].forEach(function(p){var c=phCalc(d,s,"a",p,n[0],"c"),e=phCalc(d,s,"a",p,n[0],"t"),ev=phCalc(d,s,"e",p,n[0],"t"),pre=L[s]+" — "+n[1]+" — "+PL[p];
-  if(c===0&&e>0)w.push(pre+" : des élèves mais aucune classe.");if(c>0&&e===0)w.push(pre+" : des classes mais aucun élève.");if(c>0&&e/c>100)w.push(pre+" : plus de 100 élèves par classe ("+Math.round(e/c)+").");
-  if(e>0&&ev>0&&ev<0.5*e)w.push(pre+" : moins de 50 % des élèves évalués.")})})});
- if(prev){["g","l","m"].forEach(function(s){var a=phTotEff(d,s),b=phTotEff(prev.d,s);if(b>0&&a>0&&Math.abs(a-b)/b>0.15)w.push("Effectif "+L[s]+" : "+(a>b?"+":"")+Math.round(100*(a-b)/b)+" % par rapport au trimestre précédent ("+qnb(b)+" → "+qnb(a)+").")})}
- return w.filter(function(x,i){return w.indexOf(x)===i})}
+function pharesWarn(d,prev){var w=[],N=[["ci","CI"],["cp","CP"],["ce1","CE1"],["ce2","CE2"],["cm1","CM1"],["cm2","CM2"]],L={g:"En global",l:"Langue et communication",m:"Mathématiques"},PL={pu:"Public",np:"Non public"},
+v=function(D,s,b,p,n,c){return +D[s+"_"+b+"_"+p+"_"+n+"_"+c]||0},fm=function(x){return Number(x).toLocaleString("fr-FR")};
+N.forEach(function(n){["pu","np"].forEach(function(p){var ref=null,diff=false;["g","l","m"].forEach(function(s){var g=v(d,s,"a",p,n[0],"g"),f=v(d,s,"a",p,n[0],"f");if(g+f===0)return;var k=g+"/"+f;if(ref===null)ref=k;else if(k!==ref)diff=true});if(diff)w.push("Effectif "+n[1]+" — "+PL[p]+" : différent d’une matière à l’autre (le nombre d’élèves devrait être identique).")})});
+["g","l","m"].forEach(function(s){N.forEach(function(n){["pu","np"].forEach(function(p){var c=v(d,s,"a",p,n[0],"c"),e=v(d,s,"a",p,n[0],"g")+v(d,s,"a",p,n[0],"f"),ev=v(d,s,"e",p,n[0],"g")+v(d,s,"e",p,n[0],"f"),pre=L[s]+" — "+n[1]+" — "+PL[p];
+if(c===0&&e>0)w.push(pre+" : des élèves mais aucune classe.");if(c>0&&e===0)w.push(pre+" : des classes mais aucun élève.");if(c>0&&e/c>100)w.push(pre+" : plus de 100 élèves par classe ("+Math.round(e/c)+").");
+if(e>0&&ev>0&&ev<0.5*e)w.push(pre+" : moins de 50 % des élèves évalués.")})})});
+if(prev){["g","l","m"].forEach(function(s){var tot=function(D){var t=0;N.forEach(function(n){["pu","np"].forEach(function(p){t+=v(D,s,"a",p,n[0],"g")+v(D,s,"a",p,n[0],"f")})});return t},a=tot(d),b=tot(prev);if(b>0&&a>0&&Math.abs(a-b)/b>0.15)w.push("Effectif "+L[s]+" : "+(a>b?"+":"")+Math.round(100*(a-b)/b)+" % par rapport au trimestre précédent ("+fm(b)+" → "+fm(a)+").")})}
+return w.filter(function(x,i){return w.indexOf(x)===i})}
+function phWarn(d,prev){return pharesWarn(d,prev?prev.d:null)}
 function phMark(){document.querySelectorAll("[data-ph]").forEach(function(i){i.style.borderColor="";i.title=""});var is=pharesIssues(S.phd);is.forEach(function(x){x.keys.forEach(function(k){var e=document.querySelector('[data-ph="'+k+'"]');if(e){e.style.borderColor="var(--red)";e.title="Effectif incohérent"}})});
  var bys={};is.forEach(function(x){bys[x.s]=1});document.querySelectorAll("[data-psec]").forEach(function(b){var k=b.dataset.psec,base=PHSEC.filter(function(x){return x[0]===k})[0][1];b.textContent=base+(bys[k]?" ⚠":"")})}
 var PHMET=[["pct","% d’élèves ayant la moyenne",1],["txe","Taux d’évaluation (évalués ÷ effectif)",1],["eval","Élèves évalués",0],["moy","Élèves ayant la moyenne",0],["eff","Effectif (élèves)",0]];
@@ -697,7 +699,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  if(m&&m[1]==="dipe"){el.innerHTML=dipePage();bindDipe()}
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
  else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
- else if(c==="#/ph"){el.innerHTML=phPage();bindPh()}
+ else if(c==="#/ph"||c==="#/ph/alertes"){if(c==="#/ph/alertes"&&S.pv!=="alert"&&!S.phDeep){S.pv="alert";S.phDeep=1}el.innerHTML=phPage();bindPh()}
  else if(c==="#/qh"){el.innerHTML=qhPage();bindQh()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
  else{if(S.dash&&(!c||c==="#/accueil"||c==="#")){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
@@ -706,7 +708,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  function ap(t){document.documentElement.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀":"☾"}
  ap(t);$("#theme").onclick=function(){t=t==="dark"?"light":"dark";localStorage.setItem("theme",t);ap(t)}})();
 $("#out").onclick=async function(){try{await api("/api/logout",{method:"POST",body:{}})}catch(e){}location.replace("/")};
-window.addEventListener("hashchange",function(){S.form=null;render()});
+window.addEventListener("hashchange",function(){S.form=null;S.phDeep=0;render()});
 (async function(){try{var s=await api("/api/session");if(!s||!s.authenticated){location.replace("/");return}
  S.me={email:s.user.email,role:s.user.role,nom:s.user.nom};S.dash=/legacy=1/.test(location.search)?false:await fetch("/accueil",{method:"HEAD",credentials:"same-origin"}).then(function(r){return r.headers.get("x-ia-dashboard")==="1"}).catch(function(){return false});$("#who").textContent=(s.user.nom||s.user.email)+" · "+plabel(s.user.role);
  await load();render()}catch(e){if(!S.me){location.replace("/");return}if(e.message!=="401")$("#app").innerHTML='<div class="al r">'+h(e.message)+'</div>'}})();

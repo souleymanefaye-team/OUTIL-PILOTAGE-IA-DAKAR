@@ -24,7 +24,7 @@ const NAV = [
 
 function sidebar(d) {
   const links = NAV.concat(d.user.admin ? [["settings", "Paramètres", "/tableau-de-bord#/parametres"]] : []).map(([ic, t, href, on]) =>
-    `<a href="${esc(href)}" ${on ? 'aria-current="page"' : ""} class="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${on ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}"><i data-lucide="${ic}" class="h-[18px] w-[18px] shrink-0" aria-hidden="true"></i><span>${esc(t)}</span></a>`).join("");
+    `<a href="${esc(href)}" ${on ? 'aria-current="page"' : ""} class="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${on ? "bg-brand text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}"><i data-lucide="${ic}" class="h-[18px] w-[18px] shrink-0" aria-hidden="true"></i><span>${esc(t)}</span>${t === "PHARES" && d.phares && d.phares.count ? `<span class="ml-auto rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800" title="Alertes sur les effectifs PHARES">${esc(d.phares.count)}</span>` : ""}</a>`).join("");
   return `<aside id="sidebar" class="fixed inset-y-0 left-0 z-40 flex w-72 -translate-x-full flex-col border-r border-slate-200 bg-white transition-transform duration-200 lg:static lg:w-64 lg:translate-x-0">
     <div class="flex items-center gap-3 border-b border-slate-200 px-5 py-4">
       <img src="/logo-ia-dakar.jpg" alt="" width="40" height="40" class="h-10 w-10 rounded-full ring-1 ring-slate-200" decoding="async">
@@ -53,6 +53,23 @@ function kpi(d) {
     <div class="mt-5 h-4 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${esc(c.pct)}" aria-label="Complétude globale">
       <div id="kpiBar" data-w="${esc(c.pct)}" class="h-full w-0 rounded-full bg-gradient-to-r from-brand to-emerald-500 transition-[width] duration-1000 ease-out"></div>
     </div></section>`;
+}
+
+function alertesPhares(d) {
+  const p = d.phares; if (!p) return "";
+  const ok = p.count === 0 && p.missing === 0, tone = p.err ? "rose" : p.count || p.missing ? "amber" : "emerald";
+  const chip = (n, label, cls) => `<div class="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3"><p class="text-2xl font-extrabold tabular-nums ${n ? cls : "text-slate-400"}">${esc(n)}</p><p class="text-xs font-medium text-slate-500">${esc(label)}</p></div>`;
+  const rows = p.byIef.filter(x => x.err || x.warn || !x.report).map(x => `<li class="flex flex-wrap items-center justify-between gap-2 py-2"><span class="text-sm font-semibold text-slate-800">${esc(x.ief)}</span><span class="flex flex-wrap gap-2">${!x.report ? '<span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">Rapport non transmis</span>' : ""}${x.err ? `<span class="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-600/10">${esc(x.err)} erreur(s)</span>` : ""}${x.warn ? `<span class="inline-flex items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-inset ring-amber-600/20">${esc(x.warn)} vigilance(s)</span>` : ""}</span></li>`).join("");
+  return `<section aria-labelledby="ph-t" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="flex items-start gap-3"><span class="grid h-10 w-10 shrink-0 place-items-center rounded-lg ${tone === "emerald" ? "bg-emerald-50 text-emerald-700" : tone === "amber" ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"}"><i data-lucide="${ok ? "shield-check" : "triangle-alert"}" class="h-5 w-5" aria-hidden="true"></i></span>
+        <div><h2 id="ph-t" class="text-base font-bold text-slate-900">Alertes PHARES — ${esc(p.trimestre)}</h2>
+        <p class="text-sm text-slate-500">${p.all ? "Cohérence des effectifs des rapports transmis par les 4 IEF" : "Cohérence des effectifs du rapport de votre IEF"}</p></div></div>
+      <a href="${esc(p.href)}" class="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:underline">Voir les alertes <i data-lucide="arrow-right" class="h-4 w-4" aria-hidden="true"></i></a>
+    </div>
+    <div class="mt-4 grid gap-3 ${p.all ? "sm:grid-cols-4" : "sm:grid-cols-3"}">${chip(p.err, "Erreurs bloquantes", "text-rose-600")}${chip(p.warn, "Points de vigilance", "text-amber-600")}${p.all ? chip(p.missing, "IEF sans rapport", "text-slate-700") : chip(p.reports ? "Transmis" : "Non transmis", "Rapport du trimestre", p.reports ? "text-emerald-700" : "text-slate-700")}${p.all ? chip(p.reports + " / " + p.total, "Rapports reçus", "text-emerald-700") : ""}</div>
+    ${rows ? `<ul class="mt-3 divide-y divide-slate-100">${rows}</ul>` : `<p class="mt-3 flex items-center gap-2 text-sm font-medium text-emerald-700"><i data-lucide="check-circle-2" class="h-4 w-4" aria-hidden="true"></i>Aucune alerte sur les effectifs.</p>`}
+  </section>`;
 }
 
 function cycles(d) {
@@ -156,6 +173,7 @@ export function renderDashboard(d) {
     </header>
     <main class="mx-auto w-full max-w-7xl flex-1 space-y-6 px-4 py-6 sm:px-6">
       ${kpi(d)}
+      ${alertesPhares(d)}
       ${cycles(d)}
       ${matrice(d)}
     </main>

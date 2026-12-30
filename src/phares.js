@@ -7,3 +7,11 @@ export const NIVEAUX = ["realise", "encours", "non"];
 export function pharesCheck(d){var e=[],N=["ci","cp","ce1","ce2","cm1","cm2"],L={g:"En global",l:"Langue et communication",m:"Mathématiques"},P={pu:"Public",np:"Non public"};
 ["g","l","m"].forEach(function(s){["pu","np"].forEach(function(p){N.forEach(function(n){["g","f"].forEach(function(c){var A=d[s+"_a_"+p+"_"+n+"_"+c]||0,E=d[s+"_e_"+p+"_"+n+"_"+c]||0,M=d[s+"_m_"+p+"_"+n+"_"+c]||0,w=" — "+L[s]+" — "+P[p]+" — "+n.toUpperCase()+" ("+(c==="g"?"garçons":"filles")+")";
 if(E>A)e.push("Élèves évalués supérieurs à l’effectif"+w);if(M>E)e.push("Élèves ayant la moyenne supérieurs aux élèves évalués"+w)})})})});return e}
+export function pharesWarn(d,prev){var w=[],N=[["ci","CI"],["cp","CP"],["ce1","CE1"],["ce2","CE2"],["cm1","CM1"],["cm2","CM2"]],L={g:"En global",l:"Langue et communication",m:"Mathématiques"},PL={pu:"Public",np:"Non public"},
+v=function(D,s,b,p,n,c){return +D[s+"_"+b+"_"+p+"_"+n+"_"+c]||0},fm=function(x){return Number(x).toLocaleString("fr-FR")};
+N.forEach(function(n){["pu","np"].forEach(function(p){var ref=null,diff=false;["g","l","m"].forEach(function(s){var g=v(d,s,"a",p,n[0],"g"),f=v(d,s,"a",p,n[0],"f");if(g+f===0)return;var k=g+"/"+f;if(ref===null)ref=k;else if(k!==ref)diff=true});if(diff)w.push("Effectif "+n[1]+" — "+PL[p]+" : différent d’une matière à l’autre (le nombre d’élèves devrait être identique).")})});
+["g","l","m"].forEach(function(s){N.forEach(function(n){["pu","np"].forEach(function(p){var c=v(d,s,"a",p,n[0],"c"),e=v(d,s,"a",p,n[0],"g")+v(d,s,"a",p,n[0],"f"),ev=v(d,s,"e",p,n[0],"g")+v(d,s,"e",p,n[0],"f"),pre=L[s]+" — "+n[1]+" — "+PL[p];
+if(c===0&&e>0)w.push(pre+" : des élèves mais aucune classe.");if(c>0&&e===0)w.push(pre+" : des classes mais aucun élève.");if(c>0&&e/c>100)w.push(pre+" : plus de 100 élèves par classe ("+Math.round(e/c)+").");
+if(e>0&&ev>0&&ev<0.5*e)w.push(pre+" : moins de 50 % des élèves évalués.")})})});
+if(prev){["g","l","m"].forEach(function(s){var tot=function(D){var t=0;N.forEach(function(n){["pu","np"].forEach(function(p){t+=v(D,s,"a",p,n[0],"g")+v(D,s,"a",p,n[0],"f")})});return t},a=tot(d),b=tot(prev);if(b>0&&a>0&&Math.abs(a-b)/b>0.15)w.push("Effectif "+L[s]+" : "+(a>b?"+":"")+Math.round(100*(a-b)/b)+" % par rapport au trimestre précédent ("+fm(b)+" → "+fm(a)+").")})}
+return w.filter(function(x,i){return w.indexOf(x)===i})}

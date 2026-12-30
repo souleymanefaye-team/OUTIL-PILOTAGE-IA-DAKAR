@@ -2,6 +2,7 @@
 import C from "../src/config.js";
 import { getUser } from "../src/session.js";
 import { renderDashboard } from "../src/dashboard.js";
+import { pharesCheck, pharesWarn } from "../src/phares.js";
 
 const RUB = [
   { k: "dipe", t: "DIPE", icon: "baby" },
@@ -64,9 +65,26 @@ async function handle({ request, env }) {
   });
   const done = matrice.reduce((t, m) => t + RUB.filter(r => m.cells[r.k] !== "no").length, 0), total = C.IEF.length * RUB.length;
 
+  // Alertes PHARES : administration, IA, planificateur, chargé de bureau PHARES (toutes les IEF) et inspecteur d'IEF (son IEF).
+  let phares = null;
+  try {
+    const allPh = ["admin", "ia", "pl", "b:ph"].includes(user.profil), ownPh = /^i:/.test(user.profil) ? user.profil.slice(2) : null;
+    if (allPh || (ownPh && C.IEF.includes(ownPh))) {
+      const m = new Date().getUTCMonth(), tcur = m >= 9 ? "T1" : m <= 2 ? "T2" : m <= 5 ? "T3" : "T1", ti = ["T1", "T2", "T3"].indexOf(tcur);
+      const ptri = ti > 0 ? ["T1", "T2", "T3"][ti - 1] : "T3", pan = ti > 0 ? an : (+an.slice(0, 4) - 1) + "-" + an.slice(0, 4);
+      const vis = allPh ? C.IEF : [ownPh], ph = await env.DB.prepare("SELECT ief, com, an, data FROM fiches WHERE r = 'ph' AND deleted = 0 AND an IN (?, ?)" + (allPh ? "" : " AND ief = ?")).bind(...(allPh ? [an, pan] : [an, pan, ownPh])).all();
+      const rec = (a, t, i) => { const x = (ph.results || []).find(r => r.an === a && r.com === t && r.ief === i); if (!x) return null; try { return JSON.parse(x.data); } catch (e) { return null; } };
+      const byIef = vis.map(i => { const d = rec(an, tcur, i); if (!d) return { ief: i, report: false, err: 0, warn: 0 }; return { ief: i, report: true, err: pharesCheck(d).length, warn: pharesWarn(d, rec(pan, ptri, i)).length }; });
+      const tl = { T1: "1er trimestre", T2: "2e trimestre", T3: "3e trimestre" }[tcur];
+      phares = { trimestre: tl, all: allPh, err: byIef.reduce((t, x) => t + x.err, 0), warn: byIef.reduce((t, x) => t + x.warn, 0), missing: allPh ? byIef.filter(x => !x.report).length : 0, reports: byIef.filter(x => x.report).length, total: vis.length, byIef, href: "/tableau-de-bord#/ph/alertes" };
+      phares.count = phares.err + phares.warn;
+    }
+  } catch (e) { console.error("accueil phares", e); phares = null; }
+
   return html(renderDashboard({
     an, years, cycles, matrice,
     completude: { pct: Math.round(100 * done / total), done, total },
+    phares,
     user: { email: user.email, roleLabel: roleLabel(user.profil), canRelance: planif, admin: user.profil === "admin" }
   }));
 }
