@@ -77,7 +77,7 @@ var $=function(s,e){return (e||document).querySelector(s)};
 function h(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function nb(v){return Number(v||0).toLocaleString("fr-FR")}
 var now=new Date(),y0=now.getMonth()>=8?now.getFullYear():now.getFullYear()-1;
-var S={me:null,fi:[],et:[],dp:[],an:y0+"-"+(y0+1),only:false,form:null};
+var S={me:null,fi:[],et:[],dp:[],cal:[],us:[],ptab:"users",an:y0+"-"+(y0+1),only:false,form:null};
 var YEARS=[];for(var y=y0+1;y>=y0-3;y--)YEARS.push(y+"-"+(y+1));
 var P=function(){return S.me.role};
 function vr(r,i){return P()==="admin"||P()==="i:"+i||P()==="b:"+r}
@@ -92,7 +92,7 @@ async function api(path,opt){opt=opt||{};var o={method:opt.method||"GET",credent
  var d=null;try{d=await r.json()}catch(e){}
  if(!r.ok)throw new Error((d&&(d.error||d.message))||"Erreur "+r.status);return d}
 async function load(){var dd=await api("/api/dipe");S.dp=dd.items||[];var d=await api("/api/data?since=0");
- S.fi=(d.ief||[]).filter(function(x){return !x.deleted});S.et=(d.etab||[]).filter(function(x){return !x.deleted})}
+ S.fi=(d.ief||[]).filter(function(x){return !x.deleted});S.et=(d.etab||[]).filter(function(x){return !x.deleted});S.cal=d.cal||[]}
 function fiches(r,an,ief){if(r==="dipe")return S.dp.filter(function(x){return x.an===an&&(!ief||x.ief===ief)&&(!S.only||x.st==="valide")}).map(function(x){return {ief:x.ief,st:x.st,g:x.d.eg_g,f:x.d.eg_f}});return S.fi.filter(function(x){return x.r===r&&x.an===an&&(!ief||x.ief===ief)&&(!S.only||x.st==="valide")})}
 function sum(l,k){return l.reduce(function(s,x){return s+(+x[k]||0)},0)}
 function status(r,i){if(r==="dipe"){var q=dpRec(i);return !q?"no":q.st==="valide"?"ok":"wip"}var l=S.fi.filter(function(x){return x.r===r&&x.an===S.an&&x.ief===i});if(!l.length)return "no";return l.every(function(x){return x.st==="valide"})?"ok":"wip"}
@@ -153,14 +153,68 @@ function bindDipe(){bindYear();$("#csv").onclick=dipeCsv;
  var a=$("#dsave");if(a)a.onclick=function(){go("saisi")};var b=$("#dsaveV");if(b)b.onclick=function(){go("valide")};
  var dl=$("#ddel");if(dl)dl.onclick=async function(){if(!confirm("Supprimer le formulaire DIPE de "+S.form.ief+" ?"))return;try{await api("/api/dipe/dipe_"+S.an+"_"+IEF.indexOf(S.form.ief),{method:"DELETE"});await load();render()}catch(x){msg(x.message,1)}}}
 
-function nav(){var cur=location.hash||"#/accueil";var l=[["#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]);
+
+var PT=[["users","Utilisateurs"],["etab","Établissements"],["cal","Calendrier de collecte"]];
+function isAdm(){return S.me&&S.me.role==="admin"}
+function profOpts(sel){return [["admin","Administrateur"],["ia","Inspection d’Académie"],["pl","Planificateur"],["i","Inspecteur d’IEF"],["a","Agent d’IEF"],["b","Chargé de bureau"]].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===sel?" selected":"")+'>'+o[1]+'</option>'}).join("")}
+function profSplit(p){var a=String(p).split(":");return {t:a[1]===undefined?p:a[0],v:a[1]||""}}
+function scopeSel(t,v){if(t==="i"||t==="a")return '<select id="uv" aria-label="IEF">'+IEF.map(function(i){return '<option'+(i===v?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select>';
+ if(t==="b")return '<select id="uv" aria-label="Rubrique">'+R.map(function(r){return '<option value="'+r.k+'"'+(r.k===v?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'</select>';return ''}
+function paramTabs(){return '<div class="tb" style="gap:6px">'+PT.map(function(t){return '<button type="button" class="btn'+(S.ptab===t[0]?" p":"")+'" data-pt="'+t[0]+'">'+t[1]+'</button>'}).join("")+'</div>'}
+function usersView(){var q=(S.uq||"").toLowerCase(),e=S.uedit,list=(S.us||[]).filter(function(u){return !q||(u.email+" "+u.prenom+" "+u.nom+" "+plabel(u.profil)).toLowerCase().indexOf(q)>=0});
+ var ps=e?profSplit(e.profil):{t:"a",v:IEF[0]};
+ var rows=list.map(function(u){var self=S.me.email===u.email;return '<tr><td><b>'+h(u.email)+'</b></td><td>'+h((u.prenom+" "+u.nom).trim()||"—")+'</td><td>'+h(plabel(u.profil))+'</td><td>'+(u.actif?'<span class="b ok">Actif</span>':'<span class="b no">Désactivé</span>')+'</td><td>'+
+  '<button class="btn sm" data-u="edit" data-id="'+u.id+'">Modifier</button> <button class="btn sm" data-u="pw" data-id="'+u.id+'">Mot de passe</button> '+(self?'':'<button class="btn sm" data-u="act" data-id="'+u.id+'">'+(u.actif?"Désactiver":"Activer")+'</button> <button class="btn sm d" data-u="del" data-id="'+u.id+'">Supprimer</button>')+'</td></tr>'}).join("");
+ return '<div class="card"><h2>'+(e&&e.id?"Modifier l’utilisateur":"Créer un utilisateur")+'</h2><div class="fg"><div><label class="f" for="ue">Identifiant (e-mail)</label><input type="text" id="ue" autocomplete="off" value="'+h(e?e.email:"")+'"></div><div><label class="f" for="up">Prénom</label><input type="text" id="up" value="'+h(e?e.prenom:"")+'"></div><div><label class="f" for="un">Nom</label><input type="text" id="un" value="'+h(e?e.nom:"")+'"></div><div><label class="f" for="ut">Téléphone</label><input type="text" id="ut" value="'+h(e?e.telephone:"")+'"></div>'+
+ '<div><label class="f" for="upw">Mot de passe'+(e&&e.id?" (laisser vide pour ne pas changer)":"")+'</label><input type="text" id="upw" autocomplete="new-password" placeholder="8 caractères minimum"></div>'+
+ '<div><label class="f" for="upr">Profil</label><select id="upr"'+(e&&e.id&&S.me.email===e.email?" disabled":"")+'>'+profOpts(ps.t)+'</select></div><div id="uvw"><label class="f" for="uv">IEF / rubrique</label>'+scopeSel(ps.t,ps.v)+'</div></div>'+
+ '<div class="row"><button class="btn p" id="usave" type="button">'+(e&&e.id?"Enregistrer les modifications":"Créer le compte")+'</button>'+(e?'<button class="btn" id="ucancel" type="button">Annuler</button>':'')+'</div><div class="msg" id="msg" role="status"></div></div>'+
+ '<div class="card"><div class="tb"><h2 style="margin:0">Comptes ('+list.length+')</h2><div class="sp"></div><input type="text" id="uq" placeholder="Rechercher…" value="'+h(S.uq||"")+'"></div><div class="tw"><table><thead><tr><th>Identifiant</th><th>Nom</th><th>Profil</th><th>Statut</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="muted">Aucun compte.</td></tr>')+'</tbody></table></div></div>'}
+function etabView(){var rk=S.er||"elem",ief=S.ei||"";var l=S.et.filter(function(x){return x.r===rk&&(!ief||x.ief===ief)}).sort(function(a,b){return a.ief.localeCompare(b.ief)||a.nom.localeCompare(b.nom,"fr")});
+ var rows=l.map(function(x){var n=S.fi.filter(function(f){return f.r===x.r&&f.ief===x.ief&&f.com===x.nom}).length;return '<tr><td>'+h(x.ief)+'</td><td><b>'+h(x.nom)+'</b></td>'+(rk==="sec"?'<td><select data-ty="'+h(x.id)+'"><option value="long"'+(x.typ==="long"?" selected":"")+'>Cycle long</option><option value="court"'+(x.typ==="court"?" selected":"")+'>Cycle court</option></select></td>':'')+'<td class="n">'+n+'</td><td><button class="btn sm d" data-ed="'+h(x.id)+'">Supprimer</button></td></tr>'}).join("");
+ return '<div class="card"><h2>Ajouter un établissement</h2><div class="fg"><div><label class="f" for="er">Rubrique</label><select id="er">'+R.filter(function(r){return r.est}).map(function(r){return '<option value="'+r.k+'"'+(r.k===rk?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'</select></div><div><label class="f" for="ei">IEF</label><select id="ei"><option value="">Toutes (liste)</option>'+IEF.map(function(i){return '<option'+(i===ief?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select></div><div><label class="f" for="en">Nom</label><input type="text" id="en" maxlength="150"></div>'+(rk==="sec"?'<div><label class="f" for="et">Type de lycée</label><select id="et"><option value="long">Cycle long (6e à la Terminale)</option><option value="court">Cycle court (2nde à la Terminale)</option></select></div>':'')+'</div><div class="row"><button class="btn p" id="eadd" type="button">Ajouter (dans l’IEF choisie)</button></div><div class="msg" id="msg" role="status"></div></div>'+
+ '<div class="card"><h2>'+h(RK[rk].t)+' enregistrés ('+l.length+')</h2><div class="tw"><table><thead><tr><th>IEF</th><th>Nom</th>'+(rk==="sec"?'<th>Type</th>':'')+'<th class="n">Fiches</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="muted">Aucun établissement.</td></tr>')+'</tbody></table></div></div>'}
+function calView(){var rows=R.map(function(r){var c=S.cal.filter(function(x){return x.an===S.an&&x.r===r.k})[0];return '<tr><td><b>'+h(r.t)+'</b></td><td><input type="date" data-cr="'+r.k+'" value="'+h(c?c.date:"")+'"></td><td><button class="btn sm p" data-cs="'+r.k+'">Enregistrer</button></td></tr>'}).join("");
+ return '<div class="card"><div class="tb"><h2 style="margin:0">Date limite de transmission</h2><div class="sp"></div>'+yearSel()+'</div><div class="tw"><table><thead><tr><th>Rubrique</th><th>Date limite</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="msg" id="msg" role="status"></div></div>'}
+function paramPage(){if(!isAdm())return '<div class="al r">Réservé à l’administrateur.</div>';S.ptab=S.ptab||"users";
+ return '<h1>Paramètres</h1><p class="sub">Administration du site : comptes, établissements et calendrier. Accès complet pour l’administrateur.</p>'+paramTabs()+(S.ptab==="users"?usersView():S.ptab==="etab"?etabView():calView())}
+async function loadUsers(){var d=await api("/api/users");S.us=d.users||[]}
+function bindParam(){if(!isAdm())return;
+ var msg=function(t,e){var m=$("#msg");if(m){m.textContent=t;m.className="msg "+(e?"e":"k")}};
+ document.querySelectorAll("[data-pt]").forEach(function(b){b.onclick=async function(){S.ptab=b.dataset.pt;S.uedit=null;if(S.ptab==="users")await loadUsers();render()}});
+ if(S.ptab==="users"){
+  var pr=$("#upr");pr.onchange=function(){$("#uvw").innerHTML='<label class="f" for="uv">IEF / rubrique</label>'+scopeSel(pr.value,"")};
+  $("#uq").oninput=function(){S.uq=this.value;var p=this.selectionStart;render();var q=$("#uq");q.focus();q.setSelectionRange(p,p)};
+  var sv=$("#usave");sv.onclick=async function(){var t=pr.value,uv=$("#uv")?$("#uv").value:"",profil=(t==="admin"||t==="ia"||t==="pl")?t:t+":"+uv,e=S.uedit,body={email:$("#ue").value.trim(),prenom:$("#up").value,nom:$("#un").value,telephone:$("#ut").value},pw=$("#upw").value;
+   if(!body.email){msg("Identifiant requis.",1);return}
+   try{if(e&&e.id){if(S.me.email!==e.email)body.profil=profil;if(pw)body.password=pw;await api("/api/users/"+e.id,{method:"PATCH",body:body})}
+    else{if(pw.length<8){msg("Mot de passe : 8 caractères minimum.",1);return}body.profil=profil;body.password=pw;await api("/api/users",{method:"POST",body:body})}
+    S.uedit=null;await loadUsers();render();var m=$("#msg");m.textContent="Enregistré.";m.className="msg k"}catch(x){msg(x.message,1)}};
+  var cn=$("#ucancel");if(cn)cn.onclick=function(){S.uedit=null;render()};
+  document.querySelectorAll("[data-u]").forEach(function(b){b.onclick=async function(){var u=S.us.filter(function(x){return String(x.id)===b.dataset.id})[0];if(!u)return;
+   try{if(b.dataset.u==="edit"){S.uedit=u;render();window.scrollTo({top:0,behavior:"smooth"});return}
+    if(b.dataset.u==="pw"){var np=prompt("Nouveau mot de passe pour "+u.email+" (8 caractères minimum) :");if(!np)return;await api("/api/users/"+u.id,{method:"PATCH",body:{password:np}});alert("Mot de passe modifié.");return}
+    if(b.dataset.u==="act"){await api("/api/users/"+u.id,{method:"PATCH",body:{actif:!u.actif}})}
+    if(b.dataset.u==="del"){if(!confirm("Supprimer définitivement le compte "+u.email+" ?"))return;await api("/api/users/"+u.id,{method:"DELETE"})}
+    await loadUsers();render()}catch(x){alert(x.message)}}})}
+ if(S.ptab==="etab"){
+  $("#er").onchange=function(){S.er=this.value;render()};$("#ei").onchange=function(){S.ei=this.value;render()};
+  $("#eadd").onclick=async function(){var rk=S.er||"elem",ief=$("#ei").value,n=$("#en").value.trim();if(!ief){msg("Choisissez une IEF dans la liste « IEF ».",1);return}if(!n){msg("Saisissez le nom.",1);return}
+   var b={r:rk,ief:ief,nom:n};if(rk==="sec")b.typ=$("#et").value;try{await api("/api/etab/"+idE(rk,ief,n),{method:"PUT",body:b});await load();render();var m=$("#msg");m.textContent="Établissement ajouté.";m.className="msg k"}catch(x){msg(x.message,1)}};
+  document.querySelectorAll("[data-ty]").forEach(function(s){s.onchange=async function(){var x=S.et.filter(function(e){return e.id===s.dataset.ty})[0];try{await api("/api/etab/"+x.id,{method:"PUT",body:{r:x.r,ief:x.ief,nom:x.nom,typ:s.value}});await load();render()}catch(e){alert(e.message)}}});
+  document.querySelectorAll("[data-ed]").forEach(function(b){b.onclick=async function(){var x=S.et.filter(function(e){return e.id===b.dataset.ed})[0];if(!confirm("Supprimer « "+x.nom+" » et toutes ses fiches ?"))return;try{await api("/api/etab/"+x.id,{method:"DELETE"});await load();render()}catch(e){alert(e.message)}}})}
+ if(S.ptab==="cal"){bindYear();document.querySelectorAll("[data-cs]").forEach(function(b){b.onclick=async function(){var r=b.dataset.cs,v=document.querySelector('[data-cr="'+r+'"]').value;if(!v){msg("Choisissez une date.",1);return}
+  try{await api("/api/cal/"+S.an+"_"+r,{method:"PUT",body:{an:S.an,r:r,date:v}});await load();render();var m=$("#msg");m.textContent="Date enregistrée pour "+RK[r].t+".";m.className="msg k"}catch(e){msg(e.message,1)}}})}}
+
+function nav(){var cur=location.hash||"#/accueil";var l=[["#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
  $("#nav").innerHTML=l.map(function(x){return '<a href="'+x[0]+'"'+(cur===x[0]?' class="on"':'')+'>'+h(x[1])+'</a>'}).join("")}
 function yearSel(){return '<select id="an" aria-label="Année scolaire">'+YEARS.map(function(y){return '<option'+(y===S.an?' selected':'')+'>'+y+'</option>'}).join("")+'</select>'}
 function bindYear(){var e=$("#an");if(e)e.onchange=function(){S.an=e.value;S.form=null;render()}}
 
+function dl(k,n){var c=S.cal.filter(function(x){return x.an===S.an&&x.r===k})[0];if(!c)return "";var late=c.date<new Date().toISOString().slice(0,10)&&n<IEF.length;return '<div style="font-size:13px;margin-top:4px;font-weight:600;color:'+(late?"var(--red)":"var(--muted)")+'">Date limite : '+h(c.date.split("-").reverse().join("/"))+(late?" — dépassée":"")+'</div>'}
 function home(){var tot=0,done=0;
  var cards=R.map(function(r){var n=IEF.filter(function(i){return status(r.k,i)!=="no"}).length;tot+=IEF.length;done+=n;
-  return '<a class="rc" href="#/r/'+r.k+'"><div class="muted" style="font-weight:700">'+h(r.t)+'</div><div class="n">'+n+'<small> / '+IEF.length+' IEF</small></div><div class="bar" aria-hidden="true"><i style="width:'+(100*n/IEF.length)+'%"></i></div><div class="muted" style="font-size:13px;margin-top:6px">ont transmis leurs données</div></a>'}).join("");
+  return '<a class="rc" href="#/r/'+r.k+'"><div class="muted" style="font-weight:700">'+h(r.t)+'</div><div class="n">'+n+'<small> / '+IEF.length+' IEF</small></div><div class="bar" aria-hidden="true"><i style="width:'+(100*n/IEF.length)+'%"></i></div><div class="muted" style="font-size:13px;margin-top:6px">ont transmis leurs données</div>'+dl(r.k,n)+'</a>'}).join("");
  var pct=tot?Math.round(100*done/tot):0;
  var miss=[];R.forEach(function(r){var m=IEF.filter(function(i){return status(r.k,i)==="no"});if(m.length)miss.push('<li><b>'+h(r.t)+'</b> : '+m.map(h).join(", ")+'</li>')});
  return '<div class="tb"><div><h1>Accueil</h1><p class="sub" style="margin:0">Complétude de la collecte — année scolaire</p></div><div class="sp"></div>'+yearSel()+'</div>'+
@@ -241,6 +295,7 @@ function bindRub(r){bindYear();
 function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(/^#\/r\/(\w+)$/);
  if(m&&m[1]==="dipe"){el.innerHTML=dipePage();bindDipe()}
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
+ else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
  else{el.innerHTML=home();bindYear()}}
 
