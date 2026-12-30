@@ -1,7 +1,19 @@
-name = "ia-dakar-pilotage"
-compatibility_date = "2024-09-23"
-pages_build_output_dir = "public"
+# Configuration Wrangler du Worker « outil-pilotage-ia-dakar »
+# Le dépôt contient une application de type Pages (functions/ + public/) :
+# ce fichier la déploie comme Worker avec assets statiques + routes API.
 
+name = "outil-pilotage-ia-dakar"
+main = "src/index.js"
+compatibility_date = "2026-12-30"
+
+# Fichiers statiques servis depuis ./public
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# Les routes /api/* passent d'abord par le Worker (src/index.js)
+run_worker_first = ["/api", "/api/*"]
+
+# Base D1 utilisée par les fonctions (binding « DB »)
 [[d1_databases]]
 binding = "DB"
 database_name = "ia-dakar"
