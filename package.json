@@ -10,7 +10,14 @@
     "db:distante": "wrangler d1 migrations apply ia-dakar --remote",
     "admin": "node scripts/creer-admin.mjs",
     "sauvegarde": "wrangler d1 export ia-dakar --remote --output=sauvegarde.sql"
-  },
+
+    "scripts": {
+  "deploy": "wrangler deploy -c wrangler.worker.toml",
+  "dev": "wrangler dev -c wrangler.worker.toml",
+  "tail": "wrangler tail -c wrangler.worker.toml"
+}
+
+      },
   "devDependencies": {
     "wrangler": "^4.177.0"
   }
