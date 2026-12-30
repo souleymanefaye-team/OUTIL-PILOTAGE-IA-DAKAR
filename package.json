@@ -1,24 +1,13 @@
 {
-  "name": "ia-dakar-pilotage",
-  "version": "1.0.0",
+  "name": "outil-pilotage-ia-dakar",
   "private": true,
-  "type": "module",
-  "description": "Plateforme de pilotage et suivi des IEF - Inspection d'Académie de Dakar (Cloudflare Pages + D1)",
+  "description": "Portail de pilotage de l'Inspection d'Académie de Dakar — Worker + assets statiques",
   "scripts": {
-    "dev": "wrangler pages dev public --d1=DB",
-    "db:locale": "wrangler d1 migrations apply ia-dakar --local",
-    "db:distante": "wrangler d1 migrations apply ia-dakar --remote",
-    "admin": "node scripts/creer-admin.mjs",
-    "sauvegarde": "wrangler d1 export ia-dakar --remote --output=sauvegarde.sql"
-
-    "scripts": {
-  "deploy": "wrangler deploy -c wrangler.worker.toml",
-  "dev": "wrangler dev -c wrangler.worker.toml",
-  "tail": "wrangler tail -c wrangler.worker.toml"
-}
-
-      },
+    "deploy": "wrangler deploy -c wrangler.worker.toml",
+    "dev": "wrangler dev -c wrangler.worker.toml",
+    "tail": "wrangler tail -c wrangler.worker.toml"
+  },
   "devDependencies": {
-    "wrangler": "^4.177.0"
+    "wrangler": "^4.0.0"
   }
 }
