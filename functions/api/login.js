@@ -1,13 +1,25 @@
 /**
- * POST /api/login — authentifie sur la table `users` (D1), crée une session
- * dans `sessions` et pose un cookie HttpOnly.
+ * POST /api/login
  *
- * Format du hash stocké : pbkdf2$<itérations>$<sel base64>$<clé base64>
+ * Authentifie un utilisateur sur la table `users` (D1, binding « DB »),
+ * crée une session dans la table `sessions` et pose un cookie HttpOnly.
+ *
+ * Corps attendu : { "identifiant": "prenom.nom@education.sn", "password": "…" }
+ * Réponse 200    : { "email": "…", "role": "…", "redirect": "/tableau-de-bord" }
+ * Réponse 401    : { "error": "Identifiants incorrects." }
+ *
+ * Format de hachage stocké (colonne `users.hash`) :
+ *   pbkdf2$<itérations>$<sel base64>$<clé base64>
+ * Un repli SHA-256 hexadécimal est accepté pour les anciens comptes.
  */
 
 const SESSION_COOKIE   = "ief_session";
-const SESSION_TTL      = 60 * 60 * 8;
-const SESSION_TTL_LONG = 60 * 60 * 24 * 30;
+const SESSION_TTL      = 60 * 60 * 8;        /* 8 heures */
+const SESSION_TTL_LONG = 60 * 60 * 24 * 30;  /* 30 jours si « se souvenir » */
+
+/* ============================================================
+   Utilitaires encodage
+   ============================================================ */
 
 function bytesToBase64(bytes) {
   let binary = "";
@@ -28,6 +40,7 @@ function bytesToHex(bytes) {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Comparaison à temps constant. */
 function timingSafeEqual(a, b) {
   const left = String(a);
   const right = String(b);
@@ -47,6 +60,10 @@ function json(body, status = 200, headers = {}) {
     }
   });
 }
+
+/* ============================================================
+   Vérification du mot de passe
+   ============================================================ */
 
 async function verifyPbkdf2(password, stored) {
   const parts = String(stored).split("$");
@@ -87,6 +104,10 @@ async function verifyPassword(password, stored) {
   return false;
 }
 
+/* ============================================================
+   Session
+   ============================================================ */
+
 async function createSession(env, userId, ttl) {
   const raw = new Uint8Array(32);
   crypto.getRandomValues(raw);
@@ -117,6 +138,10 @@ function sessionCookie(token, maxAge) {
   ].join("; ");
 }
 
+/* ============================================================
+   Handler
+   ============================================================ */
+
 export async function onRequestPost({ request, env }) {
   if (!env || !env.DB) {
     return json({ error: "Binding D1 « DB » introuvable." }, 500);
@@ -142,6 +167,7 @@ export async function onRequestPost({ request, env }) {
       "SELECT id, email, profil, hash, actif, prenom, nom, ief FROM users WHERE lower(email) = lower(?)"
     ).bind(identifiant).first();
 
+    /* Message volontairement identique dans tous les cas d'échec. */
     const invalid = () => json({ error: "Identifiants incorrects." }, 401);
 
     if (!user) return invalid();
@@ -161,7 +187,7 @@ export async function onRequestPost({ request, env }) {
         role: user.profil,
         nom: displayName || user.email,
         ief: user.ief || null,
-         redirect: "/tableau-de-bord"
+        redirect: "/tableau-de-bord"
       },
       200,
       { "Set-Cookie": sessionCookie(session.token, session.maxAge) }
@@ -174,6 +200,7 @@ export async function onRequestPost({ request, env }) {
   }
 }
 
+/** Toute autre méthode. */
 export async function onRequest(context) {
   if (context.request.method === "POST") return onRequestPost(context);
   return json({ error: "Méthode non autorisée." }, 405);
