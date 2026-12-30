@@ -4,6 +4,7 @@ import { KEYS as DK, dipeCheck } from "../../src/dipe.js";
 import { INTS as QI, HOURS as QH, TEXTS as QT, TRIM } from "../../src/quantum.js";
 import { NKEYS as PN, PKEYS as PP, TEXTS as PT, TRIM as PTRIM, NIVEAUX as PNIV, pharesCheck } from "../../src/phares.js";
 import { hashPw, checkPw, token, sha256 } from "../../src/crypto.js";
+import { newSecret, totpCheck, otpauth, newRecoveryCodes, hashCode, sealSecret, openSecret } from "../../src/totp.js";
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
 const E = (s, m) => J({ error: m }, s);
@@ -23,10 +24,12 @@ const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m ||
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i || (hasDr(u, "w:" + r) && inScope(u, i));                             // saisit
 const planif = u => ["admin", "ia", "pl"].includes(u.profil) || hasDr(u, "cal");
-const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "", notif_on: 1, relance_jours: "7,3,1", notif_admin: 1, notif_derniere: "" };
+const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "", notif_on: 1, relance_jours: "7,3,1", notif_admin: 1, notif_derniere: "", mfa_obligatoire: 0 };
+let SETC = null;
+async function getSetC(db) { if (SETC && Date.now() - SETC.t < 30000) return SETC.v; const v = await getSet(db); SETC = { t: Date.now(), v }; return v; }
 const mailRe = d => new RegExp("^[a-z0-9]+([._-][a-z0-9]+)*@" + String(d).replace(/\./g, "\\.") + "$");
 async function getSet(db) { const o = { ...DEF }; try { const { results } = await db.prepare("SELECT k, v FROM settings").all(); for (const r of results) if (r.k in DEF) o[r.k] = typeof DEF[r.k] === "number" ? +r.v : r.v; } catch (e) { /* migration 0008 non appliquée : valeurs par défaut */ } return o; }
-const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, notif_on: v => +v === 0 || +v === 1, notif_admin: v => +v === 0 || +v === 1, relance_jours: v => /^\d{1,2}(,\d{1,2}){0,5}$/.test(String(v).replace(/\s/g, "")), mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
+const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, mfa_obligatoire: v => [0, 1, 2].includes(+v), notif_on: v => +v === 0 || +v === 1, notif_admin: v => +v === 0 || +v === 1, relance_jours: v => /^\d{1,2}(,\d{1,2}){0,5}$/.test(String(v).replace(/\s/g, "")), mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
 const parseDr = v => { try { const a = JSON.parse(v || "[]"); return okDroits(a) ? a : []; } catch (e) { return []; } };
 const tempPw = () => { const al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; for (;;) { const p = [...crypto.getRandomValues(new Uint8Array(12))].map(x => al[x % al.length]).join(""); if (/\d/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)) return p; } };
 const nameOf = em => { const l = em.split("@")[0], [p, ...n] = l.split(/[._]/); const cap = w => w.split("-").map(x => x.charAt(0).toUpperCase() + x.slice(1)).join("-"); return n.length ? { prenom: cap(p), nom: n.map(cap).join(" ") } : { prenom: "", nom: cap(p) }; };
@@ -120,8 +123,8 @@ async function users(db, u, m, b, body, env, url) {
   const sels = ["SELECT id, email, profil, actif, prenom, nom, telephone, droits, must_change, last_login, modele_id, etat, echecs, verrou_jusqua FROM users ORDER BY email", "SELECT id, email, profil, actif, prenom, nom, telephone, droits, must_change, last_login FROM users ORDER BY email", "SELECT id, email, profil, actif, prenom, nom, telephone FROM users ORDER BY email"];
   if (!b && m === "GET") {
     let rows, lv = 0; for (; lv < 3; lv++) { try { rows = (await db.prepare(sels[lv]).all()).results; break; } catch (e) { if (lv === 2) throw e; } }
-    const t = now();
-    return J({ users: rows.map(x => ({ id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null, modeleId: x.modele_id || null, etat: x.etat || "actif", verrou: (x.verrou_jusqua || 0) > t, verrouJusqua: (x.verrou_jusqua || 0) > t ? x.verrou_jusqua : 0, echecs: x.echecs || 0 })), domaine: SET.mail_domain, migration: lv <= 1, migration9: lv === 0, mail: !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)) });
+    const t = now(); let mf = {}; try { (await db.prepare("SELECT id, totp_on FROM users").all()).results.forEach(x => { mf[x.id] = +x.totp_on === 1; }); } catch (e) { /* migration 0011 */ }
+    return J({ users: rows.map(x => ({ mfa: !!mf[x.id], id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null, modeleId: x.modele_id || null, etat: x.etat || "actif", verrou: (x.verrou_jusqua || 0) > t, verrouJusqua: (x.verrou_jusqua || 0) > t ? x.verrou_jusqua : 0, echecs: x.echecs || 0 })), domaine: SET.mail_domain, migration: lv <= 1, migration9: lv === 0, mail: !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)) });
   }
   if (!b && m === "POST") {
     const email = String(body.email || "").trim().toLowerCase();
@@ -171,6 +174,7 @@ async function users(db, u, m, b, body, env, url) {
     if (body.droits !== undefined && !okDroits(body.droits)) return E(400, "Droits invalides");
     if (body.password !== undefined && String(body.password) !== "" && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
     const st = [], det = []; let temp = null, extra = {};
+    if (body.reset2fa === true) { st.push(db.prepare("UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL, totp_last = 0 WHERE id = ?").bind(id)); st.push(db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?").bind(id, u.th)); det.push("double authentification réinitialisée"); }
     if (body.deverrouiller === true) { st.push(db.prepare("UPDATE users SET echecs = 0, verrou_jusqua = 0 WHERE id = ?").bind(id)); det.push("compte déverrouillé"); }
     if (body.valider === true) {
       if ((cur0.etat || "actif") !== "attente") return E(409, "Ce compte n'est pas en attente de validation");
@@ -204,8 +208,8 @@ async function users(db, u, m, b, body, env, url) {
     }
     if (!st.length && !extra.link) return J({ ok: 1 });
     try { if (st.length) await db.batch(st); }
-    catch (e) { const mm = String(e && e.message); if (INVITE_SQL_ERR.test(mm)) return E(409, MIG9); if (/droits|must_change/i.test(mm)) return E(409, "Migration 0008 non appliquée sur la base D1 (droits par utilisateur / changement de mot de passe obligatoire)."); if (/UNIQUE|constraint/i.test(mm)) return E(409, "Cette adresse est déjà utilisée"); throw e; }
-    await audit(db, u.email, body.reset === true ? "Réinitialisation du mot de passe" : body.valider === true ? "Validation de compte" : body.deverrouiller === true ? "Déverrouillage de compte" : "Modification de compte", cur0.email, det.join(" · "));
+    catch (e) { const mm = String(e && e.message); if (/totp/i.test(mm)) return E(409, MIG11); if (INVITE_SQL_ERR.test(mm)) return E(409, MIG9); if (/droits|must_change/i.test(mm)) return E(409, "Migration 0008 non appliquée sur la base D1 (droits par utilisateur / changement de mot de passe obligatoire)."); if (/UNIQUE|constraint/i.test(mm)) return E(409, "Cette adresse est déjà utilisée"); throw e; }
+    await audit(db, u.email, body.reset2fa === true ? "Réinitialisation de la double authentification" : body.reset === true ? "Réinitialisation du mot de passe" : body.valider === true ? "Validation de compte" : body.deverrouiller === true ? "Déverrouillage de compte" : "Modification de compte", cur0.email, det.join(" · "));
     if (body.valider === true) { const r = await sendMail(env, SET, cur0.email, "Votre compte est activé — " + SET.nom_ia, "Bonjour,\n\nVotre compte a été validé par l'administrateur. Vous pouvez vous connecter : " + url.origin + "\n\n" + SET.nom_ia, "<p>Bonjour,</p><p>Votre compte a été validé par l'administrateur. <a href=\"" + url.origin + "\">Se connecter</a></p>"); extra = { ...extra, notifie: r.ok }; }
     return J({ ok: 1, ...(temp ? { tempPassword: temp } : {}), ...extra });
   }
@@ -270,7 +274,7 @@ async function backup(db, u, url) {
   const tables = {}, counts = {};
   for (const n of names) {
     const { results } = await db.prepare("SELECT * FROM " + n).all();
-    tables[n] = n === "users" ? results.map(r => { const o = { ...r }; delete o.invite_hash; if (!withHash) delete o.hash; return o; }) : results; counts[n] = results.length;
+    tables[n] = n === "users" ? results.map(r => { const o = { ...r }; delete o.invite_hash; if (!withHash) { delete o.hash; delete o.totp_secret; delete o.totp_recovery; delete o.totp_last; delete o.totp_on; } return o; }) : results; counts[n] = results.length;
   }
   const d = new Date(), stamp = d.toISOString().slice(0, 16).replace(/[:T]/g, "-");
   try { await db.prepare("INSERT INTO settings(k, v) VALUES('backup_derniere', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(d.getTime())).run(); } catch (e) { /* migration 0008 */ }
@@ -387,6 +391,91 @@ async function notifRun(db, env, SET, url, dry) {
 }
 const RUBN = { dipe: "Synthèse DIPE", elem: "Élémentaire", cf: "Moyen", sec: "Moyen Secondaire", daara: "Daara / EBJA" };
 
+// ---- Double authentification
+async function totpOn(db, id) { try { const r = await db.prepare("SELECT totp_on FROM users WHERE id = ?").bind(id).first(); return r && +r.totp_on === 1 ? 1 : 0; } catch (e) { return null; } }
+const MIG11 = "Migration 0011 non appliquée sur la base D1 (double authentification).";
+async function mfaApi(db, env, u, act, body, SET, url) {
+  let r; try { r = await db.prepare("SELECT hash, totp_on, totp_secret, totp_last, totp_recovery FROM users WHERE id = ?").bind(u.id).first(); } catch (e) { return E(409, MIG11); }
+  if (!r) return E(404, "Utilisateur introuvable");
+  const verifPw = async pw => { let ok = await checkPw(String(pw || ""), r.hash); if (!ok && /^[a-f0-9]{64}$/i.test(String(r.hash))) ok = (await sha256(String(pw || ""))) === String(r.hash).toLowerCase(); return ok; };
+  const verifCode = async code => { const sec = await openSecret(r.totp_secret, env.MFA_KEY), st = await totpCheck(sec, code, +r.totp_last || 0); if (st) { await db.prepare("UPDATE users SET totp_last = ? WHERE id = ?").bind(st, u.id).run(); return true; } return false; };
+  const requis = (+SET.mfa_obligatoire === 2) || (+SET.mfa_obligatoire === 1 && u.profil === "admin");
+  if (act === "setup") {
+    if (+r.totp_on === 1) return E(409, "La double authentification est déjà active");
+    const sec = newSecret(); await db.prepare("UPDATE users SET totp_secret = ?, totp_on = 0, totp_last = 0, totp_recovery = NULL WHERE id = ?").bind(await sealSecret(sec, env.MFA_KEY), u.id).run();
+    return J({ ok: 1, secret: sec, uri: otpauth(u.email, sec, SET.nom_ia && SET.nom_ia.length <= 30 ? SET.nom_ia : "IA Dakar") });
+  }
+  if (act === "activer") {
+    if (+r.totp_on === 1) return E(409, "La double authentification est déjà active");
+    if (!r.totp_secret) return E(400, "Lancez d'abord la configuration");
+    const sec = await openSecret(r.totp_secret, env.MFA_KEY), st = await totpCheck(sec, body.code, 0);
+    if (!st) return E(400, "Code incorrect : vérifiez l'heure de votre téléphone et réessayez");
+    const codes = newRecoveryCodes(10);
+    await db.prepare("UPDATE users SET totp_on = 1, totp_last = ?, totp_recovery = ? WHERE id = ?").bind(st, JSON.stringify(await Promise.all(codes.map(hashCode))), u.id).run();
+    await audit(db, u.email, "Double authentification activée", u.email, ""); return J({ ok: 1, codes });
+  }
+  if (+r.totp_on !== 1) return E(409, "La double authentification n'est pas active");
+  if (act === "desactiver") {
+    if (requis) return E(403, "La double authentification est obligatoire pour votre profil");
+    if (!(await verifPw(body.password))) return E(403, "Mot de passe incorrect");
+    if (!(await verifCode(body.code))) return E(403, "Code de vérification incorrect");
+    await db.prepare("UPDATE users SET totp_on = 0, totp_secret = NULL, totp_recovery = NULL, totp_last = 0 WHERE id = ?").bind(u.id).run();
+    await audit(db, u.email, "Double authentification désactivée", u.email, ""); return J({ ok: 1 });
+  }
+  if (act === "codes") {
+    if (!(await verifCode(body.code))) return E(403, "Code de vérification incorrect");
+    const codes = newRecoveryCodes(10); await db.prepare("UPDATE users SET totp_recovery = ? WHERE id = ?").bind(JSON.stringify(await Promise.all(codes.map(hashCode))), u.id).run();
+    await audit(db, u.email, "Codes de secours régénérés", u.email, ""); return J({ ok: 1, codes });
+  }
+  return E(404, "Introuvable");
+}
+
+// ---- Restauration d'une sauvegarde (par lots envoyés depuis le navigateur ; idempotent)
+const RESTORE_ORDER = ["settings", "modeles", "custom_profiles", "etab", "cal", "cal_ief", "fiches", "dipe_syntheses", "users", "audit", "acces", "notifs"];
+const RESTORE_REPLACE = new Set(["etab", "cal", "cal_ief", "fiches", "dipe_syntheses", "modeles", "custom_profiles", "settings", "audit", "acces", "notifs"]);
+async function restaurerApi(db, u, body) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  const etape = body.etape;
+  if (body.application !== "IA Dakar — pilotage") return E(400, "Ce fichier n'est pas une sauvegarde de cette application");
+  const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
+  if (etape === "analyse") {
+    const tables = body.tables && typeof body.tables === "object" ? body.tables : {}, out = [];
+    for (const t of RESTORE_ORDER) { if (!(t in tables)) continue; const n = names.has(t) ? (await db.prepare("SELECT COUNT(*) AS n FROM " + t).first()).n : null; out.push({ table: t, fichier: +tables[t] || 0, actuel: n, restaurable: n !== null }); }
+    return J({ ok: 1, tables: out, ignorees: Object.keys(tables).filter(t => !RESTORE_ORDER.includes(t)) });
+  }
+  if (etape === "lot") {
+    const t = String(body.table || ""), mode = body.mode === "fusion" ? "fusion" : "remplacer", rows = body.lignes;
+    if (!RESTORE_ORDER.includes(t) || !names.has(t)) return E(400, "Table non restaurable : " + t);
+    if (!Array.isArray(rows) || rows.length > 200) return E(400, "Lot invalide (200 lignes maximum)");
+    const cols = (await db.prepare("PRAGMA table_info(" + t + ")").all()).results.map(x => x.name), st = [];
+    if (body.premier === true && mode === "remplacer" && RESTORE_REPLACE.has(t)) st.push(db.prepare("DELETE FROM " + t));
+    let ok = 0, ignorees = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]; if (!r || typeof r !== "object") return E(400, "Ligne invalide (" + t + " #" + (i + 1) + ")");
+      const o = {}; for (const c of cols) if (c in r) { const v = r[c]; if (v !== null && !["string", "number"].includes(typeof v)) return E(400, "Valeur invalide (" + t + "." + c + ")"); if (typeof v === "string" && v.length > 2e6) return E(400, "Valeur trop longue (" + t + "." + c + ")"); o[c] = v; }
+      if (t === "users") {
+        // Jamais de suppression de compte ; le compte de l'administrateur courant n'est pas modifié ; les identifiants de connexion ne viennent que d'une sauvegarde qui les contient.
+        if (o.id === u.id || String(o.email || "").toLowerCase() === u.email) { ignorees++; continue; }
+        if (!o.email || !o.profil || !okProfil(o.profil)) { ignorees++; continue; }
+        const ex = await db.prepare("SELECT id FROM users WHERE email = ?").bind(String(o.email).toLowerCase()).first();
+        if (ex) { const up = ["profil", "actif", "prenom", "nom", "telephone", "droits", "modele_id", "etat"].filter(c => c in o); if (body.identifiants === true) for (const c of ["hash", "totp_on", "totp_secret", "totp_last", "totp_recovery"]) if (c in o) up.push(c); if (up.length) st.push(db.prepare("UPDATE users SET " + up.map(c => c + " = ?").join(", ") + " WHERE id = ?").bind(...up.map(c => o[c]), ex.id)); ok++; continue; }
+        const hasPw = body.identifiants === true && o.hash, rec = { email: String(o.email).toLowerCase(), profil: o.profil, hash: hasPw ? o.hash : await hashPw(token()), actif: hasPw ? (o.actif ?? 1) : 0, created: o.created || now(), prenom: o.prenom || "", nom: o.nom || "", telephone: o.telephone || "", droits: o.droits || "[]", etat: hasPw ? (o.etat || "actif") : "invite", modele_id: o.modele_id ?? null };
+        const ks = Object.keys(rec).filter(c => cols.includes(c)); st.push(db.prepare("INSERT INTO users(" + ks.join(", ") + ") VALUES(" + ks.map(() => "?").join(", ") + ")").bind(...ks.map(c => rec[c]))); ok++; continue;
+      }
+      if (!Object.keys(o).length) { ignorees++; continue; }
+      const ks = Object.keys(o); st.push(db.prepare("INSERT OR REPLACE INTO " + t + "(" + ks.join(", ") + ") VALUES(" + ks.map(() => "?").join(", ") + ")").bind(...ks.map(c => o[c]))); ok++;
+    }
+    if (st.length) { try { await db.batch(st); } catch (e) { return E(409, "Échec de l'écriture dans « " + t + " » : " + String(e && e.message || e).slice(0, 160)); } }
+    SETC = null; return J({ ok: 1, ecrites: ok, ignorees });
+  }
+  if (etape === "fin") {
+    const det = (Array.isArray(body.tables) ? body.tables : []).map(x => String(x).slice(0, 30)).join(", ");
+    await audit(db, u.email, "Restauration d'une sauvegarde", String(body.date || "").slice(0, 30), (body.mode === "fusion" ? "fusion" : "remplacement") + " · " + det + (body.identifiants === true ? " · avec identifiants" : "")); SETC = null;
+    return J({ ok: 1 });
+  }
+  return E(400, "Étape inconnue");
+}
+
 async function changePassword(db, u, body) {
   const cur = String(body.current || ""), nx = String(body.next || "");
   const SET = await getSet(db);
@@ -469,6 +558,7 @@ async function diagnostic(db, u) {
   const checks = [T("users", "0001"), T("sessions", "0001"), T("fiches", "0001"), T("etab", "0001"), T("cal", "0001"), T("custom_profiles", "0003"), T("dipe_syntheses", "0004"),
     { ok: cu.has("droits") && cu.has("must_change") && cu.has("last_login") && names.has("audit") && names.has("settings"), label: "Droits par utilisateur, journal d'activité et paramètres (users, audit, settings)", fix: "Appliquer la migration 0008 : npm run db:distante" },
     { ok: cu.has("modele_id") && cu.has("etat") && cu.has("echecs") && cu.has("verrou_jusqua") && cu.has("invite_hash") && names.has("modeles"), label: "Invitations, modèles de droits et verrouillage des comptes (users, modeles)", fix: "Appliquer la migration 0009 : npm run db:distante" },
+    { ok: cu.has("totp_on") && cu.has("totp_secret") && cu.has("totp_recovery") && cu.has("totp_last"), label: "Double authentification (users)", fix: "Appliquer la migration 0011 : npm run db:distante" },
     { ok: names.has("acces") && names.has("notifs") && (await cols("sessions")).has("last_seen"), label: "Sessions détaillées, journal d'accès et notifications (sessions, acces, notifs)", fix: "Appliquer la migration 0010 : npm run db:distante" },
     { ok: cu.has("prenom") && cu.has("telephone"), label: "Colonnes prénom / nom / téléphone (users)", fix: "Appliquer la migration 0002_user_details : npm run db:distante" },
     { ok: ce.has("typ"), label: "Colonne type de lycée (etab)", fix: "Appliquer la migration 0002_type_lycee : npm run db:distante" },
@@ -569,7 +659,10 @@ export async function onRequest({ request, env }) {
       return J(await notifRun(db, env, SET, url, false));
     }
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
-    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc });
+    const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
+    if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
+    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
+    if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet, url);
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u, url);
     if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)), cron_ok: !!env.CRON_SECRET } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
@@ -579,6 +672,7 @@ export async function onRequest({ request, env }) {
       for (const [k, v] of ent) if (!SETCHK[k](typeof v === "string" ? v.trim() : v)) return E(400, "Valeur invalide pour « " + k + " »");
       try { await db.batch(ent.map(([k, v]) => db.prepare("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, String(typeof v === "string" ? v.trim() : v)))); }
       catch (e) { if (/settings/i.test(String(e && e.message))) return E(409, "Migration 0008 non appliquée sur la base D1 (table des paramètres manquante)."); throw e; }
+      SETC = null;
       await audit(db, u.email, "Modification des paramètres", "", ent.map(([k, v]) => k + " = " + v).join(" · "));
       return J({ ok: 1, ...(await getSet(db)) });
     }
@@ -592,6 +686,7 @@ export async function onRequest({ request, env }) {
     if (a === "users") return await users(db, u, m, b, body, env, url);
     if (a === "modeles") return await modeles(db, u, m, b, body);
     if (a === "backup" && m === "GET") return await backup(db, u, url);
+    if (a === "restaurer" && m === "POST") return await restaurerApi(db, u, body);
     if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "quantum") return await quantum(db, u, m, b, body);
     if (a === "phares") return await phares(db, u, m, b, body);

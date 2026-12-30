@@ -5,6 +5,8 @@
  * Format du hash stocké : pbkdf2$<itérations>$<sel base64>$<clé base64>
  */
 
+import { totpCheck, openSecret, hashCode } from "../../src/totp.js";
+
 const SESSION_COOKIE   = "ief_session";
 const SESSION_TTL      = 60 * 60 * 8;
 const SESSION_TTL_LONG = 60 * 60 * 24 * 30;
@@ -157,6 +159,10 @@ export async function onRequestPost({ request, env }) {
     let user;
     try {
       user = await env.DB.prepare(
+        "SELECT id, email, profil, hash, actif, prenom, nom, ief, etat, echecs, verrou_jusqua, totp_on, totp_secret, totp_last, totp_recovery FROM users WHERE lower(email) = lower(?)"
+      ).bind(identifiant).first();
+    } catch (e0) { try {
+      user = await env.DB.prepare(
         "SELECT id, email, profil, hash, actif, prenom, nom, ief, etat, echecs, verrou_jusqua FROM users WHERE lower(email) = lower(?)"
       ).bind(identifiant).first();
     } catch (e) {
@@ -164,7 +170,7 @@ export async function onRequestPost({ request, env }) {
       user = await env.DB.prepare(
         "SELECT id, email, profil, hash, actif, prenom, nom, ief FROM users WHERE lower(email) = lower(?)"
       ).bind(identifiant).first();
-    }
+    } }
 
     const invalid = () => json({ error: "Identifiants incorrects." }, 401);
 
@@ -192,7 +198,8 @@ export async function onRequestPost({ request, env }) {
       return invalid();
     }
 
-    if (!ok) {
+    // Échec d'authentification (mot de passe ou code) : compteur de verrouillage, journal d'accès.
+    const echec = async (motif, mfa) => {
       if (cfg.lock_on === 1 && user.etat !== undefined) {
         const n = Number(user.echecs || 0) + 1;
         try {
@@ -200,14 +207,31 @@ export async function onRequestPost({ request, env }) {
             const jusqua = cfg.lock_min === 0 ? 253402300799000 : t0 + cfg.lock_min * 60000;
             await env.DB.prepare("UPDATE users SET echecs = 0, verrou_jusqua = ? WHERE id = ?").bind(jusqua, user.id).run();
             try { await env.DB.prepare("INSERT INTO audit(ts, actor, action, cible, detail) VALUES(?, 'système', 'Compte verrouillé', ?, ?)").bind(t0, user.email, n + " échecs de connexion consécutifs" + (cfg.lock_min === 0 ? " · déblocage par l'administrateur" : " · " + cfg.lock_min + " min")).run(); } catch (e) { /* journal indisponible */ }
-            await acc(user.email, false, "Mot de passe incorrect — compte verrouillé");
+            await acc(user.email, false, motif + " — compte verrouillé");
             return json({ error: cfg.lock_min === 0 ? "Compte verrouillé après plusieurs échecs de connexion. Contactez l'administrateur pour le débloquer." : "Trop d'échecs : compte verrouillé pendant " + cfg.lock_min + " minute" + (cfg.lock_min > 1 ? "s" : "") + "." }, 423);
           }
           await env.DB.prepare("UPDATE users SET echecs = ? WHERE id = ?").bind(n, user.id).run();
         } catch (e) { /* colonnes absentes */ }
       }
-      await acc(user.email, false, "Mot de passe incorrect");
-      return invalid();
+      await acc(user.email, false, motif);
+      return mfa ? json({ error: "Code de vérification incorrect.", mfa: true }, 401) : invalid();
+    };
+    if (!ok) return await echec("Mot de passe incorrect", false);
+
+    // Double authentification (migration 0011) : code à 6 chiffres ou code de secours.
+    if (Number(user.totp_on || 0) === 1) {
+      const code = String(payload.code || "").trim();
+      if (!code) return json({ error: "Saisissez le code de vérification de votre application d'authentification.", mfa: true }, 401);
+      let valide = false;
+      try {
+        const secret = await openSecret(user.totp_secret, env.MFA_KEY), st = await totpCheck(secret, code, Number(user.totp_last || 0));
+        if (st) { await env.DB.prepare("UPDATE users SET totp_last = ? WHERE id = ?").bind(st, user.id).run(); valide = true; }
+        else if (/^[A-Za-z0-9]{5}-?[A-Za-z0-9]{5}$/.test(code)) {
+          const h = await hashCode(code); let liste = []; try { liste = JSON.parse(user.totp_recovery || "[]"); } catch (e) { liste = []; }
+          if (liste.includes(h)) { await env.DB.prepare("UPDATE users SET totp_recovery = ? WHERE id = ?").bind(JSON.stringify(liste.filter(x => x !== h)), user.id).run(); valide = true; try { await env.DB.prepare("INSERT INTO audit(ts, actor, action, cible, detail) VALUES(?, ?, 'Code de secours utilisé', ?, ?)").bind(t0, user.email, user.email, (liste.length - 1) + " code(s) de secours restant(s)").run(); } catch (e) { /* journal indisponible */ } }
+        }
+      } catch (e) { return json({ error: "Double authentification indisponible : contactez l'administrateur.", detail: String((e && e.message) || e) }, 500); }
+      if (!valide) return await echec("Code de vérification incorrect", true);
     }
     if (Number(user.echecs || 0) > 0) { try { await env.DB.prepare("UPDATE users SET echecs = 0 WHERE id = ?").bind(user.id).run(); } catch (e) { /* ignoré */ } }
 

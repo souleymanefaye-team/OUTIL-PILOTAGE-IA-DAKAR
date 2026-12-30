@@ -27,3 +27,7 @@ Migration `0010_sessions_acces_notifs.sql` : sessions actives détaillées (appa
 Notifications automatiques : définir la variable secrète `CRON_SECRET` dans Cloudflare Pages, puis déployer le Worker du dossier `cron/`
 (`cd cron && npx wrangler deploy && npx wrangler secret put CRON_SECRET`, en adaptant `SITE_URL` dans `cron/wrangler.toml`).
 Les e-mails nécessitent aussi `RESEND_API_KEY` (voir plus haut). Paramètres > Notifications permet de prévisualiser et de lancer l'envoi à la main.
+
+Migration `0011_double_authentification.sql` : double authentification TOTP (application d'authentification + codes de secours). À appliquer avec `npm run db:distante`.
+Variable secrète facultative `MFA_KEY` (Cloudflare Pages) : chiffre en base les clés de double authentification (AES-GCM). À définir avant les premières activations ; si elle est perdue, les comptes concernés doivent être réinitialisés depuis Paramètres > Utilisateurs.
+Restauration : Paramètres > Sécurité et sauvegarde. Une sauvegarde de sécurité de l'état actuel est téléchargée automatiquement avant toute modification ; la restauration se fait par lots et peut être relancée sans doublons.

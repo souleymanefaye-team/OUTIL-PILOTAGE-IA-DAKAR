@@ -80,6 +80,7 @@ body{margin:0;min-height:100vh;font-family:var(--font);color:var(--ink);backgrou
         <p class="alert" id="form-error" role="alert" hidden></p>
         <div class="field"><input id="email" type="email" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="prenom.nom@education.sn" aria-label="Adresse e-mail" required></div>
         <div class="field pw"><input id="password" type="password" autocomplete="current-password" placeholder="Mot de passe" aria-label="Mot de passe" required><button type="button" id="toggle" aria-pressed="false">Afficher</button></div>
+        <div class="field" id="code-f" style="display:none"><input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="12" placeholder="Code à 6 chiffres ou code de secours" aria-label="Code de vérification"></div>
         <label class="remember"><input type="checkbox" id="remember"> Se souvenir de moi</label>
         <button class="btn" type="submit" id="submit">Continuer →</button>
       </form>
@@ -106,9 +107,9 @@ if(!id){show("Veuillez saisir votre adresse e-mail.");email.focus();return}
 if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)){show("Cette adresse e-mail n'est pas valide.");email.focus();return}
 if(!p){show("Veuillez saisir votre mot de passe.");pw.focus();return}
 load(true);
-try{var r=await fetch(LOGIN,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({identifiant:id,password:p,remember:$("remember").checked})});
+try{var r=await fetch(LOGIN,{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({identifiant:id,password:p,remember:$("remember").checked,code:$("code-f").style.display==="none"?undefined:$("code").value.trim()})});
 var d=null;try{d=await r.json()}catch(x){}
-if(!r.ok){show((d&&(d.error||d.message))||"Identifiants incorrects. Veuillez réessayer.");load(false);return}
+if(!r.ok){if(d&&d.mfa){$("code-f").style.display="";$("code").focus()}show((d&&(d.error||d.message))||"Identifiants incorrects. Veuillez réessayer.");load(false);return}
 window.location.assign((d&&d.redirect)||NEXT);
 }catch(x){show("Impossible de joindre le serveur. Vérifiez votre connexion et réessayez.");load(false)}});
 fetch(SESSION,{credentials:"same-origin",headers:{Accept:"application/json"}}).then(function(r){return r.ok?r.json():null}).then(function(d){if(d&&d.authenticated)location.replace(NEXT)}).catch(function(){});
