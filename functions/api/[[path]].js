@@ -549,6 +549,7 @@ async function etabImport(db, u, body) {
 }
 
 const VERSION = "2026-12-31";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -645,7 +646,7 @@ export async function onRequest({ request, env }) {
       const o = request.headers.get("Origin"); if (o && o !== url.origin) return E(403, "Origine refusée");
       const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return E(400, "JSON invalide"); } }
     }
-    if (a === "version" && m === "GET") return J({ version: VERSION });
+    if (a === "version" && m === "GET") return J({ version: VERSION, fonctions: FONCTIONS });
     if (a === "login" && m === "POST") return await login(db, request, body, url);
     if (a === "logout" && m === "POST") {
       const u = await session(db, request); if (u) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(u.th).run();
