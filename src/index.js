@@ -82,6 +82,13 @@ export default {
     }
 
     // Fichiers statiques (index.html, tableau-de-bord.html, etc.)
+    if (path === "/accueil") {
+      return Response.redirect(new URL("/tableau-de-bord", url).toString(), 302);
+    }
+    // Fichiers statiques (index.html, tableau-de-bord.html, etc.)
+    return env.ASSETS.fetch(request);
+
+    
     return env.ASSETS.fetch(request);
   }
 };
