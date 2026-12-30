@@ -31,3 +31,6 @@ Les e-mails nécessitent aussi `RESEND_API_KEY` (voir plus haut). Paramètres > 
 Migration `0011_double_authentification.sql` : double authentification TOTP (application d'authentification + codes de secours). À appliquer avec `npm run db:distante`.
 Variable secrète facultative `MFA_KEY` (Cloudflare Pages) : chiffre en base les clés de double authentification (AES-GCM). À définir avant les premières activations ; si elle est perdue, les comptes concernés doivent être réinitialisés depuis Paramètres > Utilisateurs.
 Restauration : Paramètres > Sécurité et sauvegarde. Une sauvegarde de sécurité de l'état actuel est téléchargée automatiquement avant toute modification ; la restauration se fait par lots et peut être relancée sans doublons.
+
+Contrôle rapide après déploiement : ouvrir `https://<votre-site>/api/version`. La réponse doit être `{"version":"2026-12-31"}`.
+Si elle indique « Route API inconnue » ou une erreur 404, le dossier `functions/` (et `src/`) du dépôt n'est pas à jour ou le déploiement des Functions a échoué : consulter le journal de build dans Cloudflare Pages.

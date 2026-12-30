@@ -548,7 +548,7 @@ async function etabImport(db, u, body) {
   return J({ ok: 1, created, updated, ignored: items.length - seen.size });
 }
 
-const VERSION = "2026-12-30";
+const VERSION = "2026-12-31";
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -645,6 +645,7 @@ export async function onRequest({ request, env }) {
       const o = request.headers.get("Origin"); if (o && o !== url.origin) return E(403, "Origine refusée");
       const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return E(400, "JSON invalide"); } }
     }
+    if (a === "version" && m === "GET") return J({ version: VERSION });
     if (a === "login" && m === "POST") return await login(db, request, body, url);
     if (a === "logout" && m === "POST") {
       const u = await session(db, request); if (u) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(u.th).run();
@@ -661,7 +662,7 @@ export async function onRequest({ request, env }) {
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
     const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
     if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
-    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
+    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
     if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet, url);
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u, url);
@@ -734,6 +735,6 @@ export async function onRequest({ request, env }) {
       if (!C.F[r] || !/^\d{4}-\d{4}$/.test(an) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || b !== an + "_" + r) return E(400, "Données invalides");
       await db.prepare("INSERT INTO cal(id, an, r, date, ts) VALUES(?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, ts = excluded.ts").bind(b, an, r, date, now()).run(); await audit(db, u.email, "Calendrier de collecte", an + " · " + r, "Date limite : " + date); return J({ ok: 1 });
     }
-    return E(404, "Introuvable");
+    return E(404, "Route API inconnue : " + url.pathname);
   } catch (e) { console.error(e); return E(500, "Erreur serveur"); }
 }
