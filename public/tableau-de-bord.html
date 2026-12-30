@@ -154,7 +154,7 @@ function bindDipe(){bindYear();$("#csv").onclick=dipeCsv;
  var dl=$("#ddel");if(dl)dl.onclick=async function(){if(!confirm("Supprimer le formulaire DIPE de "+S.form.ief+" ?"))return;try{await api("/api/dipe/dipe_"+S.an+"_"+IEF.indexOf(S.form.ief),{method:"DELETE"});await load();render()}catch(x){msg(x.message,1)}}}
 
 
-var PT=[["users","Utilisateurs"],["etab","Établissements"],["imp","Import Excel"],["cal","Calendrier de collecte"]];
+var PT=[["users","Utilisateurs"],["etab","Établissements"],["imp","Import Excel"],["diag","Diagnostic"],["cal","Calendrier de collecte"]];
 function isAdm(){return S.me&&S.me.role==="admin"}
 function profOpts(sel){return [["admin","Administrateur"],["ia","Inspection d’Académie"],["pl","Planificateur"],["i","Inspecteur d’IEF"],["a","Agent d’IEF"],["b","Chargé de bureau"]].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===sel?" selected":"")+'>'+o[1]+'</option>'}).join("")}
 function profSplit(p){var a=String(p).split(":");return {t:a[1]===undefined?p:a[0],v:a[1]||""}}
@@ -228,6 +228,11 @@ function bindImp(){var I=S.imp;
    I.res="Import terminé : "+cr+" établissement(s) créé(s), "+up+" mis à jour.";I.rows=null;I.raw=null;await load()}catch(e){I.err=e.message+(cr+up?" (déjà importés : "+(cr+up)+")":"")}
   I.busy=false;render()}}
 
+
+function diagView(){var D=S.diag;if(!D)return '<div class="card"><p class="muted">Analyse en cours…</p></div>';
+ return '<div class="card"><div class="tb"><h2 style="margin:0">État du déploiement</h2><div class="sp"></div><button class="btn" id="dre" type="button">Relancer le diagnostic</button></div><div class="tw"><table><thead><tr><th>Contrôle</th><th>État</th><th>Correctif</th></tr></thead><tbody>'+D.checks.map(function(c){return '<tr class="'+(c.ok?"":"miss")+'"><td>'+h(c.label)+'</td><td>'+(c.ok?'<span class="b ok">OK</span>':'<span class="b no">À corriger</span>')+'</td><td style="white-space:normal">'+h(c.ok?"":c.fix)+'</td></tr>'}).join("")+'</tbody></table></div><p class="muted" style="font-size:13px;margin:10px 0 0">Version : '+h(D.version)+' · Nouvelle vue d’accueil : '+(S.dash?"active":"indisponible (vue de secours affichée)")+' · Comptes : '+D.counts.users+' · Fiches : '+D.counts.fiches+' · Établissements : '+D.counts.etab+'</p></div>'}
+async function loadDiag(){try{S.diag=await api("/api/diagnostic")}catch(e){S.diag={checks:[{ok:false,label:"Lecture du diagnostic",fix:e.message}],version:"?",counts:{users:0,fiches:0,etab:0}}}render()}
+
 function paramTabs(){return '<div class="tb" style="gap:6px">'+PT.map(function(t){return '<button type="button" class="btn'+(S.ptab===t[0]?" p":"")+'" data-pt="'+t[0]+'">'+t[1]+'</button>'}).join("")+'</div>'}
 function usersView(){var q=(S.uq||"").toLowerCase(),e=S.uedit,list=(S.us||[]).filter(function(u){return !q||(u.email+" "+u.prenom+" "+u.nom+" "+plabel(u.profil)).toLowerCase().indexOf(q)>=0});
  var ps=e?profSplit(e.profil):{t:"a",v:IEF[0]};
@@ -245,11 +250,11 @@ function etabView(){var rk=S.er||"elem",ief=S.ei||"";var l=S.et.filter(function(
 function calView(){var rows=R.map(function(r){var c=S.cal.filter(function(x){return x.an===S.an&&x.r===r.k})[0];return '<tr><td><b>'+h(r.t)+'</b></td><td><input type="date" data-cr="'+r.k+'" value="'+h(c?c.date:"")+'"></td><td><button class="btn sm p" data-cs="'+r.k+'">Enregistrer</button></td></tr>'}).join("");
  return '<div class="card"><div class="tb"><h2 style="margin:0">Date limite de transmission</h2><div class="sp"></div>'+yearSel()+'</div><div class="tw"><table><thead><tr><th>Rubrique</th><th>Date limite</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="msg" id="msg" role="status"></div></div>'}
 function paramPage(){if(!isAdm())return '<div class="al r">Réservé à l’administrateur.</div>';S.ptab=S.ptab||"users";
- return '<h1>Paramètres</h1><p class="sub">Administration du site : comptes, établissements et calendrier. Accès complet pour l’administrateur.</p>'+paramTabs()+(S.ptab==="users"?usersView():S.ptab==="etab"?etabView():S.ptab==="imp"?impView():calView())}
+ return '<h1>Paramètres</h1><p class="sub">Administration du site : comptes, établissements et calendrier. Accès complet pour l’administrateur.</p>'+paramTabs()+(S.ptab==="users"?usersView():S.ptab==="etab"?etabView():S.ptab==="imp"?impView():S.ptab==="diag"?diagView():calView())}
 async function loadUsers(){var d=await api("/api/users");S.us=d.users||[]}
 function bindParam(){if(!isAdm())return;
  var msg=function(t,e){var m=$("#msg");if(m){m.textContent=t;m.className="msg "+(e?"e":"k")}};
- document.querySelectorAll("[data-pt]").forEach(function(b){b.onclick=async function(){S.ptab=b.dataset.pt;S.uedit=null;if(S.ptab==="users")await loadUsers();render()}});
+ document.querySelectorAll("[data-pt]").forEach(function(b){b.onclick=async function(){S.ptab=b.dataset.pt;S.uedit=null;if(S.ptab==="users")await loadUsers();if(S.ptab==="diag"){S.diag=null;render();loadDiag();return}render()}});
  if(S.ptab==="users"){
   var pr=$("#upr");pr.onchange=function(){$("#uvw").innerHTML='<label class="f" for="uv">IEF / rubrique</label>'+scopeSel(pr.value,"")};
   $("#uq").oninput=function(){S.uq=this.value;var p=this.selectionStart;render();var q=$("#uq");q.focus();q.setSelectionRange(p,p)};
@@ -265,7 +270,7 @@ function bindParam(){if(!isAdm())return;
     if(b.dataset.u==="act"){await api("/api/users/"+u.id,{method:"PATCH",body:{actif:!u.actif}})}
     if(b.dataset.u==="del"){if(!confirm("Supprimer définitivement le compte "+u.email+" ?"))return;await api("/api/users/"+u.id,{method:"DELETE"})}
     await loadUsers();render()}catch(x){alert(x.message)}}})}
- if(S.ptab==="imp")bindImp();
+ if(S.ptab==="imp")bindImp();if(S.ptab==="diag"){var dr=$("#dre");if(dr)dr.onclick=function(){S.diag=null;render();loadDiag()}}
  if(S.ptab==="etab"){
   $("#er").onchange=function(){S.er=this.value;render()};$("#ei").onchange=function(){S.ei=this.value;render()};
   $("#eadd").onclick=async function(){var rk=S.er||"elem",ief=$("#ei").value,n=$("#en").value.trim();if(!ief){msg("Choisissez une IEF dans la liste « IEF ».",1);return}if(!n){msg("Saisissez le nom.",1);return}
@@ -275,7 +280,7 @@ function bindParam(){if(!isAdm())return;
  if(S.ptab==="cal"){bindYear();document.querySelectorAll("[data-cs]").forEach(function(b){b.onclick=async function(){var r=b.dataset.cs,v=document.querySelector('[data-cr="'+r+'"]').value;if(!v){msg("Choisissez une date.",1);return}
   try{await api("/api/cal/"+S.an+"_"+r,{method:"PUT",body:{an:S.an,r:r,date:v}});await load();render();var m=$("#msg");m.textContent="Date enregistrée pour "+RK[r].t+".";m.className="msg k"}catch(e){msg(e.message,1)}}})}}
 
-function nav(){var cur=location.hash||"#/accueil";var l=[["/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
+function nav(){var cur=location.hash||"#/accueil";var l=[[S.dash?"/accueil":"#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
  $("#nav").innerHTML=l.map(function(x){return '<a href="'+x[0]+'"'+(cur===x[0]?' class="on"':'')+'>'+h(x[1])+'</a>'}).join("")}
 function yearSel(){return '<select id="an" aria-label="Année scolaire">'+YEARS.map(function(y){return '<option'+(y===S.an?' selected':'')+'>'+y+'</option>'}).join("")+'</select>'}
 function bindYear(){var e=$("#an");if(e)e.onchange=function(){S.an=e.value;S.form=null;render()}}
@@ -366,7 +371,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
  else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
- else{if(!c||c==="#/accueil"||c==="#"){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
+ else{if(S.dash&&(!c||c==="#/accueil"||c==="#")){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
 
 (function th(){var t=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
  function ap(t){document.documentElement.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀":"☾"}
@@ -374,7 +379,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
 $("#out").onclick=async function(){try{await api("/api/logout",{method:"POST",body:{}})}catch(e){}location.replace("/")};
 window.addEventListener("hashchange",function(){S.form=null;render()});
 (async function(){try{var s=await api("/api/session");if(!s||!s.authenticated){location.replace("/");return}
- S.me={email:s.user.email,role:s.user.role,nom:s.user.nom};$("#who").textContent=(s.user.nom||s.user.email)+" · "+plabel(s.user.role);
+ S.me={email:s.user.email,role:s.user.role,nom:s.user.nom};S.dash=/legacy=1/.test(location.search)?false:await fetch("/accueil",{method:"HEAD",credentials:"same-origin"}).then(function(r){return r.headers.get("x-ia-dashboard")==="1"}).catch(function(){return false});$("#who").textContent=(s.user.nom||s.user.email)+" · "+plabel(s.user.role);
  await load();render()}catch(e){if(!S.me){location.replace("/");return}if(e.message!=="401")$("#app").innerHTML='<div class="al r">'+h(e.message)+'</div>'}})();
 })();
 </script>

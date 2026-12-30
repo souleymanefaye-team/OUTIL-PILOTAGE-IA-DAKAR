@@ -142,6 +142,21 @@ async function etabImport(db, u, body) {
   return J({ ok: 1, created, updated, ignored: items.length - seen.size });
 }
 
+const VERSION = "2026-12-30";
+async function diagnostic(db, u) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
+  const cols = async t => names.has(t) ? new Set((await db.prepare("PRAGMA table_info(" + t + ")").all()).results.map(x => x.name)) : new Set();
+  const [cu, ce] = [await cols("users"), await cols("etab")];
+  const T = (t, mig) => ({ ok: names.has(t), label: "Table « " + t + " »", fix: "Appliquer les migrations (" + mig + ") : npm run db:distante" });
+  const checks = [T("users", "0001"), T("sessions", "0001"), T("fiches", "0001"), T("etab", "0001"), T("cal", "0001"), T("custom_profiles", "0003"), T("dipe_syntheses", "0004"),
+    { ok: cu.has("prenom") && cu.has("telephone"), label: "Colonnes prénom / nom / téléphone (users)", fix: "Appliquer la migration 0002_user_details : npm run db:distante" },
+    { ok: ce.has("typ"), label: "Colonne type de lycée (etab)", fix: "Appliquer la migration 0002_type_lycee : npm run db:distante" },
+    { ok: ce.has("district") && ce.has("commune"), label: "Colonnes district / commune (etab) — import Excel", fix: "Appliquer la migration 0006 : npm run db:distante" }];
+  const n = async t => names.has(t) ? ((await db.prepare("SELECT COUNT(*) AS n FROM " + t).first()) || {}).n || 0 : 0;
+  return J({ version: VERSION, checks, counts: { users: await n("users"), fiches: await n("fiches"), etab: await n("etab") } });
+}
+
 export async function onRequest({ request, env }) {
   const db = env.DB; if (!db) return E(500, "Base de données non liée : le binding « DB » est manquant");
   const url = new URL(request.url), [a, b] = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean), m = request.method;
@@ -160,6 +175,7 @@ export async function onRequest({ request, env }) {
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil });
     if (a === "users") return await users(db, u, m, b, body);
     if (a === "dipe") return await dipe(db, u, m, b, body);
+    if (a === "diagnostic" && m === "GET") return await diagnostic(db, u);
     if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;

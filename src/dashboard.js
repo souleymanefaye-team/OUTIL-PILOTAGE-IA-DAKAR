@@ -129,7 +129,8 @@ export function renderDashboard(d) {
 <meta name="theme-color" content="#006837">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.tailwindcss.com" onerror="location.replace('/tableau-de-bord?legacy=1')"></script>
+<script>window.addEventListener("load",function(){if(!window.tailwind)location.replace("/tableau-de-bord?legacy=1")})</script>
 <script>tailwind.config={theme:{extend:{colors:{brand:{DEFAULT:"#006837",dark:"#004d29",50:"#E6F2EB"}},fontFamily:{sans:["Inter","ui-sans-serif","system-ui","-apple-system","Segoe UI","Arial","sans-serif"]}}}}</script>
 <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" defer></script>
 <style>body{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}@media (prefers-reduced-motion:reduce){*{transition:none!important}}</style>

@@ -16,9 +16,15 @@ const fr = d => d.split("-").reverse().join("/");
 
 function anneeCourante() { const n = new Date(), y = n.getUTCMonth() >= 8 ? n.getUTCFullYear() : n.getUTCFullYear() - 1; return y + "-" + (y + 1); }
 
-export async function onRequestGet({ request, env }) {
-  const html = (body, status = 200, h = {}) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...h } });
-  if (!env || !env.DB) return html("<!doctype html><meta charset=utf-8><p>Binding D1 « DB » introuvable.</p>", 500);
+const LEGACY = "/tableau-de-bord?legacy=1";
+// La page ne doit jamais « casser » l'accueil : en cas de problème, repli vers l'ancienne vue (sans dépendance externe).
+const fallback = () => new Response(null, { status: 302, headers: { Location: LEGACY, "Cache-Control": "no-store" } });
+export function onRequestHead() { return new Response(null, { status: 200, headers: { "X-IA-Dashboard": "1", "Cache-Control": "no-store" } }); }
+export async function onRequestGet(ctx) { try { return await handle(ctx); } catch (e) { console.error("accueil", e); return fallback(); } }
+
+async function handle({ request, env }) {
+  const html = (body, status = 200, h = {}) => new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-IA-Dashboard": "1", ...h } });
+  if (!env || !env.DB) return fallback();
   const user = await getUser(env.DB, request);
   if (!user) return new Response(null, { status: 302, headers: { Location: "/", "Cache-Control": "no-store" } });
 
@@ -35,7 +41,7 @@ export async function onRequestGet({ request, env }) {
   ];
   if (planif) stmts.push(env.DB.prepare("SELECT email, profil FROM users WHERE actif = 1 AND (profil LIKE 'i:%' OR profil LIKE 'a:%')"));
   let res;
-  try { res = await env.DB.batch(stmts); } catch (e) { return html("<!doctype html><meta charset=utf-8><p>Lecture de la base impossible.</p>", 500); }
+  try { res = await env.DB.batch(stmts); } catch (e) { console.error("accueil D1", e); return fallback(); }
   const [fi, dp, cal, us = []] = res.map(r => r.results || []);
 
   const cnt = {}; // cnt[r][ief] = { saisi, valide }
