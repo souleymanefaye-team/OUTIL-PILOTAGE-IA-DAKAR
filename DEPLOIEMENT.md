@@ -5,12 +5,11 @@
 2. Envoyer sur GitHub : `git add -A` → `git commit -m "..."` → `git push`. Attendre « Success » dans Cloudflare → Workers & Pages → Deployments.
 3. Si de nouveaux fichiers existent dans `migrations/` : `npm run db:distante` (ou secrets GitHub pour le workflow).
 4. Se connecter en administrateur → Paramètres → **Diagnostic** : tous les contrôles doivent être « OK ».
-5. Si la nouvelle vue d'accueil est indisponible (réseau bloquant les CDN, erreur D1, fichier manquant), le site affiche automatiquement
-   la vue de secours : `https://<site>/tableau-de-bord?legacy=1`.
+5. L'accueil est la « Vue d'ensemble » de `public/tableau-de-bord.html` (aucune dépendance externe hors police Inter et lecteur Excel à la demande).
+   L'ancienne adresse `/accueil` redirige vers `/tableau-de-bord`.
 
-Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,session,dashboard}.js`,
+Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,quantum,phares}.js`,
 `public/{index,tableau-de-bord}.html`, `public/_routes.json`, `public/logo-ia-dakar.jpg`, `wrangler.toml`.
+IEF de l'Académie : Dakar-Plateau, Grand Dakar, Almadies, Parcelles Assainies (`src/config.js`).
 
-`src/quantum.js` est aussi indispensable (Quantum horaire). Aucune migration supplémentaire n'est nécessaire pour cette rubrique.
-
-`src/phares.js` est également indispensable (PHARES). Aucune migration supplémentaire n'est nécessaire.
+Migrations récentes : `0006_etab_district_commune.sql` (import Excel) et `0007_etab_statut.sql` (statut public / privé / communautaire). Paramètres › Diagnostic indique celles qui manquent.
