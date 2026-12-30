@@ -83,7 +83,7 @@ var P=function(){return S.me.role};
 function vr(r,i){return P()==="admin"||P()==="i:"+i||P()==="b:"+r}
 function wr(r,i){return vr(r,i)||P()==="a:"+i}
 var PL={admin:"Administrateur",ia:"Inspection d'Académie",pl:"Planificateur"};
-function plabel(p){if(PL[p])return PL[p];var a=p.split(":");return ({i:"Inspecteur",a:"Agent",b:"Chargé de bureau"})[a[0]]+" — "+(a[0]==="b"?(RK[a[1]]||{}).t:a[1])}
+function plabel(p){if(PL[p])return PL[p];var a=p.split(":");return ({i:"Inspecteur",a:"Agent",b:"Chargé de bureau"})[a[0]]+" — "+(a[0]==="b"?(a[1]==="qh"?"Quantum horaire":(RK[a[1]]||{}).t):a[1])}
 function idF(r,an,i,c){return RK[r].est?[r,an,IEF.indexOf(i),HS(c)].join("_"):[r,an,IEF.indexOf(i),GEO[i].indexOf(c)].join("_")}
 function idE(r,i,n){return [r,IEF.indexOf(i),HS(n)].join("_")}
 async function api(path,opt){opt=opt||{};var o={method:opt.method||"GET",credentials:"same-origin",headers:{"Accept":"application/json"}};
@@ -91,7 +91,7 @@ async function api(path,opt){opt=opt||{};var o={method:opt.method||"GET",credent
  var r=await fetch(path,o);if(r.status===401&&path!=="/api/session"){location.replace("/");throw new Error("401")}
  var d=null;try{d=await r.json()}catch(e){}
  if(!r.ok)throw new Error((d&&(d.error||d.message))||"Erreur "+r.status);return d}
-async function load(){var dd=await api("/api/dipe");S.dp=dd.items||[];var d=await api("/api/data?since=0");
+async function load(){var dd=await api("/api/dipe");S.dp=dd.items||[];try{var qq=await api("/api/quantum");S.qh=qq.items||[]}catch(e){S.qh=[]}var d=await api("/api/data?since=0");
  S.fi=(d.ief||[]).filter(function(x){return !x.deleted});S.et=(d.etab||[]).filter(function(x){return !x.deleted});S.cal=d.cal||[]}
 function fiches(r,an,ief){if(r==="dipe")return S.dp.filter(function(x){return x.an===an&&(!ief||x.ief===ief)&&(!S.only||x.st==="valide")}).map(function(x){return {ief:x.ief,st:x.st,g:x.d.eg_g,f:x.d.eg_f}});return S.fi.filter(function(x){return x.r===r&&x.an===an&&(!ief||x.ief===ief)&&(!S.only||x.st==="valide")})}
 function sum(l,k){return l.reduce(function(s,x){return s+(+x[k]||0)},0)}
@@ -159,7 +159,7 @@ function isAdm(){return S.me&&S.me.role==="admin"}
 function profOpts(sel){return [["admin","Administrateur"],["ia","Inspection d’Académie"],["pl","Planificateur"],["i","Inspecteur d’IEF"],["a","Agent d’IEF"],["b","Chargé de bureau"]].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===sel?" selected":"")+'>'+o[1]+'</option>'}).join("")}
 function profSplit(p){var a=String(p).split(":");return {t:a[1]===undefined?p:a[0],v:a[1]||""}}
 function scopeSel(t,v){if(t==="i"||t==="a")return '<select id="uv" aria-label="IEF">'+IEF.map(function(i){return '<option'+(i===v?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select>';
- if(t==="b")return '<select id="uv" aria-label="Rubrique">'+R.map(function(r){return '<option value="'+r.k+'"'+(r.k===v?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'</select>';return ''}
+ if(t==="b")return '<select id="uv" aria-label="Rubrique">'+R.map(function(r){return '<option value="'+r.k+'"'+(r.k===v?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'<option value="qh"'+(v==="qh"?" selected":"")+'>Quantum horaire</option></select>';return ''}
 
 var XL_URL="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
 function loadXLSX(){return window.XLSX?Promise.resolve():new Promise(function(ok,ko){var s=document.createElement("script");s.src=XL_URL;s.onload=ok;s.onerror=function(){ko(new Error("Impossible de charger le lecteur Excel (connexion Internet requise)."))};document.head.appendChild(s)})}
@@ -280,7 +280,139 @@ function bindParam(){if(!isAdm())return;
  if(S.ptab==="cal"){bindYear();document.querySelectorAll("[data-cs]").forEach(function(b){b.onclick=async function(){var r=b.dataset.cs,v=document.querySelector('[data-cr="'+r+'"]').value;if(!v){msg("Choisissez une date.",1);return}
   try{await api("/api/cal/"+S.an+"_"+r,{method:"PUT",body:{an:S.an,r:r,date:v}});await load();render();var m=$("#msg");m.textContent="Date enregistrée pour "+RK[r].t+".";m.className="msg k"}catch(e){msg(e.message,1)}}})}}
 
-function nav(){var cur=location.hash||"#/accueil";var l=[[S.dash?"/accueil":"#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
+
+var QT=[["T1","1er Trimestre",["Octobre","Novembre","Décembre"]],["T2","2e Trimestre",["Janvier","Février","Mars"]],["T3","3e Trimestre",["Avril","Mai","Juin"]]];
+var QI=["dist", "codec", "e_pub", "e_pri", "e_com", "c_fu", "c_cmg", "c_cdf"],QHR=["h_dec", "p1", "p2", "p3", "r1", "r2", "r3"],QTX=["t_com", "t_dif", "t_sol", "t_sug", "t_lec"],QTL={t_com:"Commentaire",t_dif:"Difficultés rencontrées",t_sol:"Solutions apportées",t_sug:"Suggestions / Recommandations",t_lec:"Leçons apprises"};
+var QL={dist:"Districts pédagogiques",codec:"CODEC",e_pub:"Écoles publiques",e_pri:"Écoles privées",e_com:"Écoles Com/Ass",c_fu:"Classes FU",c_cmg:"Classes CMG",c_cdf:"Classes CDF",h_dec:"Heures prévues (Décret)"};
+function qtm(){var m=new Date().getMonth();return m>=9?"T1":m<=2?"T2":m<=5?"T3":"T1"}
+S.qt=qtm();S.qh=[];
+function qtl(t){return QT.filter(function(x){return x[0]===t})[0]}
+function qRec(i){return S.qh.filter(function(x){return x.an===S.an&&x.t===S.qt&&x.ief===i})[0]}
+function qDer(d){var n=function(k){return +d[k]||0},pt=n("p1")+n("p2")+n("p3"),rt=n("r1")+n("r2")+n("r3");
+ return {e_tot:n("e_pub")+n("e_pri")+n("e_com"),p_tot:pt,r_tot:rt,ec_d:rt-n("h_dec"),ec_p:rt-pt,tx_d:n("h_dec")>0?100*rt/n("h_dec"):null,tx_p:pt>0?100*rt/pt:null}}
+function qnb(v){return v==null?"—":Number(v).toLocaleString("fr-FR",{maximumFractionDigits:2})}
+function qtx(v){return v==null?"—":Number(v).toLocaleString("fr-FR",{maximumFractionDigits:1,minimumFractionDigits:1})+" %"}
+var QC=["dist","codec","e_pub","e_pri","e_com","e_tot","c_fu","c_cmg","c_cdf","h_dec","p1","p2","p3","p_tot","r1","r2","r3","r_tot","ec_d","ec_p","tx_d","tx_p"];
+function qVals(d){var v={},x=qDer(d);QC.forEach(function(k){v[k]=(k in x)?x[k]:(+d[k]||0)});return v}
+function qSt(i){var q=qRec(i);return !q?"no":q.st==="valide"?"ok":"wip"}
+function qRecAt(an,t,i){return S.qh.filter(function(x){return x.an===an&&x.t===t&&x.ief===i})[0]}
+function qhAgg(an,t){var rows=[],sums={},moy={},cnt=0;
+ IEF.forEach(function(i,ix){var q=qRecAt(an,t,i),v=q?qVals(q.d):null;if(q){cnt++;QC.forEach(function(k){sums[k]=(sums[k]||0)+(v[k]||0);if(v[k]!=null){moy[k]=moy[k]||{s:0,n:0};moy[k].s+=v[k];moy[k].n++}})}
+  rows.push({n:ix+1,i:i,v:v,st:!q?"no":q.st==="valide"?"ok":"wip",q:q})});
+ var tr={},mv={};QC.forEach(function(k){tr[k]=sums[k]||0;mv[k]=moy[k]&&moy[k].n?moy[k].s/moy[k].n:null});
+ tr.tx_d=tr.h_dec>0?100*tr.r_tot/tr.h_dec:null;tr.tx_p=tr.p_tot>0?100*tr.r_tot/tr.p_tot:null;
+ return {cnt:cnt,rows:rows,tr:tr,mv:mv}}
+function qhTableHtml(A,t){var mo=qtl(t)[2],cell=function(k,v){return '<td class="n">'+((k==="tx_d"||k==="tx_p")?qtx(v):(v==null?"—":qnb(v)))+'</td>'};
+ var body=A.rows.map(function(r){return '<tr class="'+(r.v?"":"miss")+'"><td class="n">'+r.n+'</td><td><b>'+h(r.i)+'</b></td>'+(r.v?QC.map(function(k){return cell(k,r.v[k])}).join(""):'<td colspan="22" class="muted">Non transmis</td>')+'</tr>'}).join("");
+ var th2=['Public','Privé','Com/Ass','Total','FU','CMG','CDF'],hd='<tr><th rowspan="2">N°</th><th rowspan="2">IEF</th><th rowspan="2" class="n">Districts pédagogiques</th><th rowspan="2" class="n">CODEC</th><th colspan="4" class="cell">Nombre d’écoles</th><th colspan="3" class="cell">Nombre de classes</th><th rowspan="2" class="n">Heures prévues (Décret)</th><th colspan="4" class="cell">Heures possibles</th><th colspan="4" class="cell">Heures réalisées</th><th colspan="2" class="cell">Écart</th><th colspan="2" class="cell">Taux de réalisation</th></tr><tr>'+th2.map(function(x){return '<th class="n">'+x+'</th>'}).join("")+mo.map(function(x){return '<th class="n">'+x+'</th>'}).join("")+'<th class="n">Total</th>'+mo.map(function(x){return '<th class="n">'+x+'</th>'}).join("")+'<th class="n">Total</th><th class="n">/ Décret</th><th class="n">/ réalisable</th><th class="n">/ Décret</th><th class="n">/ réalisable</th></tr>';
+ return '<div class="tw"><table><thead>'+hd+'</thead><tbody>'+body+'<tr style="background:#E3F2EA;color:#12211A"><td></td><td><b>Total Académie</b></td>'+QC.map(function(k){return cell(k,A.cnt?A.tr[k]:null)}).join("")+'</tr><tr><td></td><td><b>Moyenne</b></td>'+QC.map(function(k){return cell(k,A.cnt?A.mv[k]:null)}).join("")+'</tr></tbody></table></div>'}
+function qhTable(){var A=qhAgg(S.an,S.qt);return {cnt:A.cnt,html:qhTableHtml(A,S.qt),tr:A.tr,mv:A.mv,rows:A.rows}}
+var QM=[["tx_d","Taux de réalisation / Décret (%)",1],["tx_p","Taux de réalisation / réalisable (%)",1],["r_tot","Heures réalisées",0],["p_tot","Heures possibles",0],["ec_d","Écart / Décret (heures)",0],["ec_p","Écart / réalisable (heures)",0]];
+var QCOL=["#2563eb","#d97706","#7c3aed","#db2777"];
+function qmv(k,v){return v==null?"—":(k==="tx_d"||k==="tx_p")?qtx(v):qnb(v)}
+function qhSeries(an,k){var ag=QT.map(function(t){return qhAgg(an,t[0])}),s=[{name:"Total Académie",col:"#006837",w:4,pts:ag.map(function(a){return a.cnt?a.tr[k]:null})}];
+ IEF.forEach(function(i,ix){s.push({name:i,col:QCOL[ix%4],w:2,pts:ag.map(function(a){var r=a.rows[ix];return r.v?r.v[k]:null})})});return s}
+function qhChart(an,k){var m=QM.filter(function(x){return x[0]===k})[0],pct=m[2],S_=qhSeries(an,k),W=760,H=360,L=62,Rr=24,T=20,B=84,iw=W-L-Rr,ih=H-T-B,vals=[];
+ S_.forEach(function(s){s.pts.forEach(function(v){if(v!=null)vals.push(v)})});
+ var mn=Math.min.apply(null,vals.concat([0])),mx=Math.max.apply(null,vals.concat(pct?[100]:[1]));if(mx===mn)mx=mn+1;
+ var raw=(mx-mn)/5,mg=Math.pow(10,Math.floor(Math.log(raw)/Math.LN10)),st=[1,2,2.5,5,10].map(function(f){return f*mg}).filter(function(x){return x>=raw})[0];
+ mn=Math.floor(mn/st)*st;mx=Math.ceil(mx/st)*st;var X=function(i){return L+i*iw/2},Y=function(v){return T+(mx-v)/(mx-mn)*ih},g="";
+ for(var v=mn;v<=mx+st/1e6;v+=st){g+='<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="currentColor" opacity="'+(Math.abs(v)<1e-9?".45":".13")+'"/><text x="'+(L-8)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="11" fill="currentColor" opacity=".75">'+h(pct?Math.round(v*10)/10+" %":qnb(Math.round(v*100)/100))+'</text>'}
+ QT.forEach(function(t,i){g+='<text x="'+X(i)+'" y="'+(T+ih+20)+'" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">'+h(t[1])+'</text>'});
+ S_.slice().reverse().forEach(function(s){var path="",pen=false;s.pts.forEach(function(v,i){if(v==null){pen=false;return}path+=(pen?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)+" ";pen=true});
+  g+='<path d="'+path+'" fill="none" stroke="'+s.col+'" stroke-width="'+s.w+'" stroke-linecap="round" stroke-linejoin="round"/>';
+  s.pts.forEach(function(v,i){if(v==null)return;g+='<circle cx="'+X(i).toFixed(1)+'" cy="'+Y(v).toFixed(1)+'" r="'+(s.w+1.5)+'" fill="'+s.col+'"><title>'+h(s.name+" — "+qtl(QT[i][0])[1]+" : "+qmv(k,v))+'</title></circle>';
+   if(s.w===4)g+='<text x="'+X(i).toFixed(1)+'" y="'+(Y(v)-11).toFixed(1)+'" text-anchor="middle" font-size="12" font-weight="700" fill="'+s.col+'">'+h(qmv(k,v))+'</text>'})});
+ S_.forEach(function(s,i){var lx=L+(i%3)*232,ly=T+ih+44+Math.floor(i/3)*20;g+='<line x1="'+lx+'" x2="'+(lx+22)+'" y1="'+ly+'" y2="'+ly+'" stroke="'+s.col+'" stroke-width="'+s.w+'" stroke-linecap="round"/><text x="'+(lx+28)+'" y="'+(ly+4)+'" font-size="12" fill="currentColor">'+h(s.name)+'</text>'});
+ var any=vals.length>0;
+ return {svg:'<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+h(m[1])+'" style="width:100%;height:auto;max-width:900px;color:inherit">'+(any?g:'<text x="'+W/2+'" y="'+H/2+'" text-anchor="middle" fill="currentColor" opacity=".6">Aucune donnée pour cette année scolaire</text>')+'</svg>',series:S_,label:m[1],k:k}}
+function qhEvoTable(ch){return '<div class="tw"><table><thead><tr><th>'+h(ch.label)+'</th>'+QT.map(function(t){return '<th class="n">'+h(t[1])+'</th>'}).join("")+'<th class="n">Évolution T1 → dernier</th></tr></thead><tbody>'+ch.series.map(function(s){var f=null,l=null;s.pts.forEach(function(v){if(v!=null){if(f==null)f=v;l=v}});var d=(f!=null&&l!=null&&s.pts.filter(function(v){return v!=null}).length>1)?l-f:null;
+  return '<tr><td><b style="color:'+s.col+'">● </b>'+h(s.name)+'</td>'+s.pts.map(function(v){return '<td class="n">'+qmv(ch.k,v)+'</td>'}).join("")+'<td class="n">'+(d==null?"—":(d>0?"▲ +":d<0?"▼ ":"= ")+qnb(Math.round(d*10)/10)+((ch.k==="tx_d"||ch.k==="tx_p")?" pts":""))+'</td></tr>'}).join("")+'</tbody></table></div>'}
+
+var CM=[["dist","Districts pédagogiques",0],["codec","CODEC",0],["e_tot","Nombre d’écoles (total)",0],["c_fu","Classes FU",0],["c_cmg","Classes CMG",0],["c_cdf","Classes CDF",0],["h_dec","Heures prévues (Décret)",0],["p_tot","Heures possibles (total)",1],["r_tot","Heures réalisées (total)",1],["ec_d","Écart / Décret (heures)",1],["ec_p","Écart / réalisable (heures)",1],["tx_d","Taux de réalisation / Décret",2],["tx_p","Taux de réalisation / réalisable",2]];
+function cmpInit(){if(S.cmp)return;var t=S.qt,i=QT.map(function(x){return x[0]}).indexOf(t),y=+S.an.slice(0,4),pb=i>0?{an:S.an,t:QT[i-1][0]}:{an:(y-1)+"-"+y,t:"T3"};S.cmp={a:{an:S.an,t:t},b:pb,scope:"",met:"tx_d"}}
+function cmpLabel(x){return qtl(x.t)[1]+" "+x.an}
+function cmpVals(x,scope){var A=qhAgg(x.an,x.t);if(!scope)return A.cnt?A.tr:null;var r=A.rows.filter(function(r){return r.i===scope})[0];return r&&r.v?r.v:null}
+function dlt(k,a,b,kind){if(a==null||b==null)return '<td class="n muted">—</td><td class="n muted">—</td>';var d=a-b,pct=(k==="tx_d"||k==="tx_p"),sg=d>0?"▲ +":d<0?"▼ ":"= ",good=kind>0?(d>0?"var(--g)":d<0?"var(--red)":"var(--muted)"):"var(--muted)";
+ return '<td class="n" style="color:'+good+';font-weight:700">'+sg+qnb(Math.round(d*100)/100)+(pct?" pts":"")+'</td><td class="n" style="color:'+good+'">'+(pct||b===0?"—":(d>0?"+":"")+(Math.round(1000*d/Math.abs(b))/10).toLocaleString("fr-FR")+" %")+'</td>'}
+function cmpSel(id,x){return '<select id="'+id+'y" aria-label="Année">'+YEARS.map(function(y){return '<option'+(y===x.an?" selected":"")+'>'+y+'</option>'}).join("")+'</select> <select id="'+id+'t" aria-label="Trimestre">'+QT.map(function(t){return '<option value="'+t[0]+'"'+(t[0]===x.t?" selected":"")+'>'+t[1]+'</option>'}).join("")+'</select>'}
+function cmpBody(){cmpInit();var C_=S.cmp,A=cmpVals(C_.a,C_.scope),B=cmpVals(C_.b,C_.scope),
+ rows=CM.map(function(m){var a=A?A[m[0]]:null,b=B?B[m[0]]:null;return '<tr><td>'+h(m[1])+'</td><td class="n"><b>'+qmv(m[0],a)+'</b></td><td class="n"><b>'+qmv(m[0],b)+'</b></td>'+dlt(m[0],a,b,m[2])+'</tr>'}).join("");
+ var met=QM.filter(function(x){return x[0]===C_.met})[0],aa=qhAgg(C_.a.an,C_.a.t),bb=qhAgg(C_.b.an,C_.b.t),mxv=1;
+ var li=[{n:"Total Académie",a:aa.cnt?aa.tr[met[0]]:null,b:bb.cnt?bb.tr[met[0]]:null}].concat(IEF.map(function(i,ix){return {n:i,a:aa.rows[ix].v?aa.rows[ix].v[met[0]]:null,b:bb.rows[ix].v?bb.rows[ix].v[met[0]]:null}}));
+ li.forEach(function(r){mxv=Math.max(mxv,r.a||0,r.b||0)});if(met[2])mxv=Math.max(100,mxv);
+ var bar=function(v,c){return v==null?'<span class="muted">—</span>':'<div style="display:flex;align-items:center;gap:6px"><div style="flex:1;min-width:70px;height:10px;background:#e5e7eb;border-radius:99px;overflow:hidden"><i style="display:block;height:100%;width:'+Math.max(0,Math.min(100,100*v/mxv))+'%;background:'+c+'"></i></div><span style="min-width:62px;text-align:right">'+qmv(met[0],v)+'</span></div>'};
+ var rows2=li.map(function(r,ix){return '<tr><td><b>'+h(r.n)+'</b></td><td>'+bar(r.a,"#006837")+'</td><td>'+bar(r.b,"#2563eb")+'</td>'+dlt(met[0],r.a,r.b,1)+'</tr>'}).join("");
+ var na=qhAgg(C_.a.an,C_.a.t).cnt,nb2=qhAgg(C_.b.an,C_.b.t).cnt,diffN=!C_.scope&&A&&B&&na!==nb2;
+ return '<div class="card"><h2>Indicateurs — '+h(C_.scope||"Total Académie")+(C_.scope?'':' <span class="muted" style="font-size:13px;font-weight:500">(A : '+na+' IEF · B : '+nb2+' IEF)</span>')+'</h2>'+(diffN?'<div class="al w">Le nombre d’IEF ayant transmis diffère entre A ('+na+') et B ('+nb2+') : les totaux ne sont pas comparables tels quels. Comparez plutôt les taux, ou choisissez le périmètre d’une IEF.</div>':'')+(!A||!B?'<div class="al w">'+(!A?h(cmpLabel(C_.a))+" : aucune donnée transmise. ":"")+(!B?h(cmpLabel(C_.b))+" : aucune donnée transmise.":"")+'</div>':'')+
+ '<div class="tw"><table><thead><tr><th>Indicateur</th><th class="n">A — '+h(cmpLabel(C_.a))+'</th><th class="n">B — '+h(cmpLabel(C_.b))+'</th><th class="n">Écart (A − B)</th><th class="n">Variation</th></tr></thead><tbody>'+rows+'</tbody></table></div></div>'+
+ '<div class="card"><div class="tb"><h2 style="margin:0">Comparaison par IEF</h2><div class="sp"></div><select id="cmet" aria-label="Indicateur">'+QM.map(function(x){return '<option value="'+x[0]+'"'+(x[0]===C_.met?" selected":"")+'>'+h(x[1])+'</option>'}).join("")+'</select></div>'+
+ '<div class="tw"><table><thead><tr><th>IEF</th><th>A — '+h(cmpLabel(C_.a))+'</th><th>B — '+h(cmpLabel(C_.b))+'</th><th class="n">Écart (A − B)</th><th class="n">Variation</th></tr></thead><tbody>'+rows2+'</tbody></table></div><p class="muted" style="font-size:13px;margin:10px 0 0"><span style="color:#006837">■</span> Période A · <span style="color:#2563eb">■</span> Période B. Une flèche verte indique une hausse favorable (heures et taux réalisés).</p></div>'}
+function cmpView(){cmpInit();var C_=S.cmp;return '<div class="card"><h2>Comparer deux trimestres côte à côte</h2><div class="fg"><div><label class="f">Période A</label>'+cmpSel("ca",C_.a)+'</div><div><label class="f">Période B</label>'+cmpSel("cb",C_.b)+'</div><div><label class="f" for="csc">Périmètre</label><select id="csc"><option value="">Total Académie</option>'+IEF.map(function(i){return '<option'+(i===C_.scope?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select></div></div><div class="row"><button class="btn" id="cswap" type="button">⇄ Inverser A et B</button><button class="btn" id="cpdf" type="button">Exporter en PDF</button></div></div>'+cmpBody()}
+function evoView(){var met=S.evm||"tx_d",ch=qhChart(S.an,met);return '<div class="tb"><div><h1 style="font-size:18px;margin:0">Évolution entre les trimestres</h1><p class="sub" style="margin:0">Année scolaire '+h(S.an)+'</p></div><div class="sp"></div>'+yearSel()+'<select id="evm" aria-label="Indicateur">'+QM.map(function(x){return '<option value="'+x[0]+'"'+(x[0]===met?" selected":"")+'>'+h(x[1])+'</option>'}).join("")+'</select><button class="btn" id="epdf" type="button">Exporter en PDF</button></div><div class="card"><h2>'+h(ch.label)+'</h2>'+ch.svg+'</div><div class="card"><h2>Valeurs</h2>'+qhEvoTable(ch)+'<p class="muted" style="font-size:13px;margin:10px 0 0">Le Total Académie d’un trimestre est calculé sur les IEF ayant transmis.</p></div>'}
+var PDFCSS='@page{size:A4 landscape;margin:9mm}*{box-sizing:border-box}body{font:10px/1.4 Arial,Helvetica,sans-serif;color:#111;margin:0}.hd{text-align:center;line-height:1.35;margin-bottom:8px}.hd b{display:block;font-size:12px;letter-spacing:.05em}.hd img{height:46px;margin:4px 0}h1{font-size:15px;text-align:center;margin:8px 0 2px}h2{font-size:12px;margin:12px 0 4px}p.s{text-align:center;margin:0 0 8px;font-size:11px}table{border-collapse:collapse;width:100%;font-size:7.6px;page-break-inside:avoid}th,td{border:1px solid #555;padding:2px 3px;text-align:left;vertical-align:middle}th{background:#e6f0ea}td.n,th.n{text-align:right}.cell{text-align:center}tr.miss td{background:#fdecea}.muted{color:#666}.tw{overflow:visible}.bk h3{font-size:10px;margin:6px 0 2px}.bk p{margin:0;white-space:pre-wrap}.ft{margin-top:10px;font-size:8px;color:#555;text-align:center}.pb{page-break-before:always}svg{max-width:100%;height:auto}';
+function printDoc(title,body){var f=document.createElement("iframe");f.setAttribute("aria-hidden","true");f.style.cssText="position:fixed;right:0;bottom:0;width:0;height:0;border:0";document.body.appendChild(f);var d=f.contentWindow.document;d.open();
+ d.write('<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>'+h(title)+'</title><style>'+PDFCSS+'</style></head><body><div class="hd"><b>RÉPUBLIQUE DU SÉNÉGAL</b><span>Un Peuple, Un But, Une Foi</span><br><img src="/logo-ia-dakar.jpg" alt=""><b>MINISTÈRE DE L’ÉDUCATION NATIONALE DU SÉNÉGAL</b><b>INSPECTION D’ACADÉMIE DE DAKAR</b></div>'+body+'<div class="ft">Outil de suivi et collecte IA Dakar — Plateforme de pilotage · édité le '+new Date().toLocaleString("fr-FR")+'</div></body></html>');d.close();
+ setTimeout(function(){try{f.contentWindow.focus();f.contentWindow.print()}catch(e){alert("Impression impossible : "+e.message)}setTimeout(function(){f.remove()},60000)},700)}
+function pdfSyn(){var A=qhAgg(S.an,S.qt),ch=qhChart(S.an,"tx_d"),tl=qtl(S.qt)[1];
+ var tx=QT.filter(function(t){return qhAgg(S.an,t[0]).cnt}).length>0;
+ var an=A.rows.filter(function(r){return r.q&&QTX.some(function(k){return r.q.d[k]})}).map(function(r){return '<div class="bk"><h3>'+h(r.i)+'</h3>'+QTX.filter(function(k){return r.q.d[k]}).map(function(k){return '<p><b>'+QTL[k]+' :</b> '+h(r.q.d[k])+'</p>'}).join("")+'</div>'}).join("");
+ printDoc("Quantum horaire "+tl+" "+S.an,'<h1>Synthèse du quantum horaire — '+h(tl)+'</h1><p class="s">Année scolaire '+h(S.an.replace("-","/"))+'</p>'+qhTableHtml(A,S.qt)+'<p class="muted" style="font-size:8px">FU : Flux unique · CMG : Classe multigrade · CDF : Classe double flux. Total Académie et Moyenne calculés sur les '+A.cnt+' IEF ayant transmis. Taux = heures réalisées × 100 ÷ heures prévues (Décret) ou possibles (réalisable).</p>'+
+  (an?'<h2>Analyses des IEF</h2>'+an:'')+(tx?'<div class="pb"></div><h2>Évolution entre les trimestres — '+h(ch.label)+'</h2>'+ch.svg+qhEvoTable(ch):''))}
+function pdfEvo(){var ch=qhChart(S.an,S.evm||"tx_d");printDoc("Évolution quantum horaire "+S.an,'<h1>Évolution du quantum horaire entre les trimestres</h1><p class="s">Année scolaire '+h(S.an.replace("-","/"))+' — '+h(ch.label)+'</p>'+ch.svg+qhEvoTable(ch))}
+function pdfCmp(){cmpInit();var C_=S.cmp,A=cmpVals(C_.a,C_.scope),B=cmpVals(C_.b,C_.scope);var body=cmpBody().replace(/<select[\s\S]*?<\/select>/g,"").replace(/<div class="sp"><\/div>/g,"");
+ printDoc("Comparaison quantum horaire",'<h1>Comparaison du quantum horaire</h1><p class="s">A : '+h(cmpLabel(C_.a))+' · B : '+h(cmpLabel(C_.b))+' · '+h(C_.scope||"Total Académie")+'</p>'+body.replace(/class="card"/g,'class="bk"'))}
+
+
+function qhPage(){S.qv=S.qv||"syn";var tabs=[["syn","Saisie et synthèse"],["evo","Évolution"],["cmp","Comparaison"]];
+ return '<div class="tb" style="gap:6px;margin-bottom:12px">'+tabs.map(function(x){return '<button type="button" class="btn'+(S.qv===x[0]?" p":"")+'" data-qv="'+x[0]+'">'+x[1]+'</button>'}).join("")+'</div>'+(S.qv==="evo"?evoView():S.qv==="cmp"?cmpView():qhSyn())}
+function bindQh(){document.querySelectorAll("[data-qv]").forEach(function(b){b.onclick=function(){S.qv=b.dataset.qv;S.form=S.form;render()}});
+ if(S.qv==="evo"){bindYear();$("#evm").onchange=function(){S.evm=this.value;render()};$("#epdf").onclick=pdfEvo;return}
+ if(S.qv==="cmp"){var C_=S.cmp,up=function(){C_.a={an:$("#cay").value,t:$("#cat").value};C_.b={an:$("#cby").value,t:$("#cbt").value};C_.scope=$("#csc").value;render()};["cay","cat","cby","cbt","csc"].forEach(function(id){$("#"+id).onchange=up});
+  $("#cmet").onchange=function(){C_.met=this.value;render()};$("#cswap").onclick=function(){var x=C_.a;C_.a=C_.b;C_.b=x;render()};$("#cpdf").onclick=pdfCmp;return}
+ bindQhSyn()}
+
+function qhForm(){var f=S.form||{};if(!f.ief)f.ief=IEF.filter(function(i){return wr("qh",i)})[0]||IEF[0];S.form=f;
+ var q=qRec(f.ief),d=q?q.d:{},can=wr("qh",f.ief),lock=q&&q.st==="valide"&&!vr("qh",f.ief),ro=!can||lock,mo=qtl(S.qt)[2];
+ var num=function(k,l,hrs){return '<div><label class="f" for="q_'+k+'">'+h(l)+'</label><input type="number" min="0" step="'+(hrs?"any":"1")+'" inputmode="decimal" id="q_'+k+'" data-q="'+k+'" value="'+(q&&d[k]!=null?d[k]:"")+'"'+(ro?" disabled":"")+'></div>'};
+ var blk=function(t,x){return '<div class="bk"><h3>'+h(t)+'</h3><div class="fg">'+x+'</div></div>'};
+ var secs=blk("Districts pédagogiques et CODEC",num("dist",QL.dist)+num("codec",QL.codec))+
+  blk("Nombre d’écoles",num("e_pub","Public")+num("e_pri","Privé")+num("e_com","Com/Ass"))+
+  blk("Nombre de classes (FU : flux unique · CMG : classe multigrade · CDF : classe double flux)",num("c_fu","FU")+num("c_cmg","CMG")+num("c_cdf","CDF"))+
+  blk("Nombre total d’heures prévues par le Décret",num("h_dec","Heures prévues (Décret)",1))+
+  blk("Nombre total d’heures possibles",num("p1",mo[0],1)+num("p2",mo[1],1)+num("p3",mo[2],1))+
+  blk("Nombre total d’heures réalisées",num("r1",mo[0],1)+num("r2",mo[1],1)+num("r3",mo[2],1))+
+  '<div class="bk"><h3>Analyse</h3>'+QTX.map(function(k){return '<div style="margin-bottom:10px"><label class="f" for="q_'+k+'">'+QTL[k]+'</label><textarea id="q_'+k+'" data-qt="'+k+'" rows="3" maxlength="3000" style="width:100%;font:inherit;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)"'+(ro?" disabled":"")+'>'+h(d[k]||"")+'</textarea></div>'}).join("")+'</div>';
+ return '<div class="card"><h2>Formulaire — '+h(qtl(S.qt)[1])+' '+h(S.an)+'</h2><div class="fg" style="margin-bottom:14px"><div><label class="f" for="qfi">IEF</label><select id="qfi">'+IEF.map(function(i){return '<option'+(i===f.ief?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select></div><div><label class="f">Statut</label><div style="padding-top:6px">'+badge(qSt(f.ief))+(q?' <span class="muted" style="font-size:12px">dernière saisie : '+h(q.par||"")+'</span>':'')+'</div></div></div>'+
+  (!can?'<div class="al w">Votre profil permet la consultation uniquement pour cette IEF.</div>':lock?'<div class="al w">Fiche validée : modification réservée à l’inspecteur ou au chargé de bureau.</div>':'')+
+  secs+'<div class="card" style="background:var(--gl);box-shadow:none"><h3 style="margin:0 0 6px;font-size:14px">Totaux calculés automatiquement</h3><div id="qcalc" class="muted"></div></div><div id="qchk"></div>'+
+  (ro?'':'<div class="row"><button type="button" class="btn p" id="qsave">Enregistrer</button>'+(vr("qh",f.ief)?'<button type="button" class="btn s" id="qsaveV">Enregistrer et valider</button>':'')+(q&&vr("qh",f.ief)?'<button type="button" class="btn d" id="qdel">Supprimer la fiche</button>':'')+'</div><p class="muted" style="font-size:13px;margin:8px 0 0">Les champs numériques laissés vides sont enregistrés à 0.</p>')+'<div class="msg" id="msg" role="status"></div></div>'}
+function qhSyn(){var t=qhTable(),m=IEF.filter(function(i){return qSt(i)==="no"}),com=IEF.filter(function(i){var q=qRec(i);return q&&QTX.some(function(k){return q.d[k]})});
+ return '<div class="tb"><div><h1>Quantum horaire</h1><p class="sub" style="margin:0">Synthèse trimestrielle par IEF et Total Académie</p></div><div class="sp"></div>'+yearSel()+'<select id="qtri" aria-label="Trimestre">'+QT.map(function(x){return '<option value="'+x[0]+'"'+(x[0]===S.qt?" selected":"")+'>'+h(x[1])+'</option>'}).join("")+'</select><button class="btn" id="qcsv" type="button">Exporter en CSV</button><button class="btn" id="qpdf" type="button">Exporter en PDF</button></div>'+
+ (m.length?'<div class="al r"><b>IEF n’ayant pas transmis ('+m.length+')</b> pour le '+h(qtl(S.qt)[1].toLowerCase())+' : '+m.map(h).join(", ")+'</div>':'<div class="al i">Les 4 IEF ont transmis pour le '+h(qtl(S.qt)[1].toLowerCase())+'.</div>')+
+ '<div class="card"><h2>Synthèse du quantum horaire — '+h(qtl(S.qt)[1])+' · année scolaire '+h(S.an)+'</h2>'+t.html+'<p class="muted" style="font-size:13px;margin:10px 0 0">Total Académie et Moyenne calculés sur les '+t.cnt+' IEF ayant transmis. Taux = heures réalisées × 100 ÷ heures prévues (Décret) ou possibles (réalisable).</p></div>'+qhForm()+
+ (com.length?'<div class="card"><h2>Analyses des IEF</h2>'+com.map(function(i){var q=qRec(i);return '<details class="ds"><summary>'+h(i)+'</summary>'+QTX.filter(function(k){return q.d[k]}).map(function(k){return '<div class="bk"><h3>'+QTL[k]+'</h3><p style="margin:0;white-space:pre-wrap">'+h(q.d[k])+'</p></div>'}).join("")+'</details>'}).join("")+'</div>':'')}
+function qRead(){var d={};QI.forEach(function(k){var v=$("#q_"+k).value.trim();d[k]=v===""?0:Math.floor(+v)});QHR.forEach(function(k){var v=$("#q_"+k).value.trim();d[k]=v===""?0:+v});QTX.forEach(function(k){d[k]=$("#q_"+k).value});return d}
+function qLive(){var d=qRead(),x=qDer(d);$("#qcalc").innerHTML='Total écoles : <b>'+qnb(x.e_tot)+'</b> · Heures possibles : <b>'+qnb(x.p_tot)+'</b> · Heures réalisées : <b>'+qnb(x.r_tot)+'</b><br>Écart / Décret : <b>'+qnb(x.ec_d)+'</b> · Écart / réalisable : <b>'+qnb(x.ec_p)+'</b> · Taux / Décret : <b>'+qtx(x.tx_d)+'</b> · Taux / réalisable : <b>'+qtx(x.tx_p)+'</b>';
+ var w=[];if(x.r_tot>x.p_tot&&x.p_tot>0)w.push("Les heures réalisées dépassent les heures possibles.");if(x.p_tot>d.h_dec&&d.h_dec>0)w.push("Les heures possibles dépassent les heures prévues par le Décret.");
+ $("#qchk").innerHTML=w.length?'<div class="al w" style="margin-top:12px"><b>À vérifier</b> : '+w.map(h).join(" ")+'</div>':''}
+function qCsv(){var t=qhTable(),q=function(v){v=String(v==null?"":v);return /[";\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v},mo=qtl(S.qt)[2],
+ lab={dist:"Districts pédagogiques",codec:"CODEC",e_pub:"Écoles — Public",e_pri:"Écoles — Privé",e_com:"Écoles — Com/Ass",e_tot:"Écoles — Total",c_fu:"Classes — FU",c_cmg:"Classes — CMG",c_cdf:"Classes — CDF",h_dec:"Heures prévues (Décret)",p1:"Possibles — "+mo[0],p2:"Possibles — "+mo[1],p3:"Possibles — "+mo[2],p_tot:"Possibles — Total",r1:"Réalisées — "+mo[0],r2:"Réalisées — "+mo[1],r3:"Réalisées — "+mo[2],r_tot:"Réalisées — Total",ec_d:"Écart / Décret",ec_p:"Écart / réalisable",tx_d:"Taux / Décret (%)",tx_p:"Taux / réalisable (%)"},
+ fm=function(k,v){return v==null?"":(k==="tx_d"||k==="tx_p")?(Math.round(v*10)/10):v},
+ L=[["N°","IEF","Statut"].concat(QC.map(function(k){return lab[k]}),QTX.map(function(k){return QTL[k]})).map(q).join(";")];
+ t.rows.forEach(function(r){var s=qRec(r.i);L.push([r.n,r.i,r.v?(r.st==="ok"?"Validé":"Saisi"):"Non transmis"].concat(QC.map(function(k){return r.v?fm(k,r.v[k]):""}),QTX.map(function(k){return s?(s.d[k]||"").replace(/\s+/g," "):""})).map(q).join(";"))});
+ L.push(["","Total Académie",""].concat(QC.map(function(k){return t.cnt?fm(k,t.tr[k]):""}),QTX.map(function(){return ""})).map(q).join(";"));
+ L.push(["","Moyenne",""].concat(QC.map(function(k){return t.cnt?fm(k,t.mv[k]):""}),QTX.map(function(){return ""})).map(q).join(";"));
+ var b=new Blob(["\ufeff"+L.join("\r\n")],{type:"text/csv;charset=utf-8"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="ia-dakar_quantum-horaire_"+S.qt+"_"+S.an+".csv";document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500)}
+function bindQhSyn(){bindYear();$("#qcsv").onclick=qCsv;$("#qpdf").onclick=pdfSyn;$("#qtri").onchange=function(){S.qt=this.value;S.form={ief:(S.form||{}).ief};render()};
+ $("#qfi").onchange=function(){S.form={ief:this.value};render()};
+ var live=document.querySelectorAll("[data-q],[data-qt]");live.forEach(function(i){i.oninput=qLive});qLive();
+ var msg=function(t,e){var m=$("#msg");m.textContent=t;m.className="msg "+(e?"e":"k")};
+ var go=async function(st){var ief=S.form.ief,d=qRead();try{await api("/api/quantum/qh_"+S.an+"_"+S.qt+"_"+IEF.indexOf(ief),{method:"PUT",body:{an:S.an,t:S.qt,ief:ief,st:st,d:d}});await load();S.form={ief:ief};render();var m=$("#msg");m.textContent="Formulaire enregistré"+(st==="valide"?" et validé":"")+".";m.className="msg k"}catch(x){msg(x.message,1)}};
+ var a=$("#qsave");if(a)a.onclick=function(){go("saisi")};var b=$("#qsaveV");if(b)b.onclick=function(){go("valide")};
+ var dl=$("#qdel");if(dl)dl.onclick=async function(){if(!confirm("Supprimer la fiche de "+S.form.ief+" ("+qtl(S.qt)[1]+") ?"))return;try{await api("/api/quantum/qh_"+S.an+"_"+S.qt+"_"+IEF.indexOf(S.form.ief),{method:"DELETE"});await load();render()}catch(x){msg(x.message,1)}}}
+
+function nav(){var cur=location.hash||"#/accueil";var l=[[S.dash?"/accueil":"#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/qh","Quantum horaire"]]).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
  $("#nav").innerHTML=l.map(function(x){return '<a href="'+x[0]+'"'+(cur===x[0]?' class="on"':'')+'>'+h(x[1])+'</a>'}).join("")}
 function yearSel(){return '<select id="an" aria-label="Année scolaire">'+YEARS.map(function(y){return '<option'+(y===S.an?' selected':'')+'>'+y+'</option>'}).join("")+'</select>'}
 function bindYear(){var e=$("#an");if(e)e.onchange=function(){S.an=e.value;S.form=null;render()}}
@@ -370,6 +502,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  if(m&&m[1]==="dipe"){el.innerHTML=dipePage();bindDipe()}
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
  else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
+ else if(c==="#/qh"){el.innerHTML=qhPage();bindQh()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
  else{if(S.dash&&(!c||c==="#/accueil"||c==="#")){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
 

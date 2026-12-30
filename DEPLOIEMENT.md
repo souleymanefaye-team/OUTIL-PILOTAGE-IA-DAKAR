@@ -10,3 +10,5 @@
 
 Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,session,dashboard}.js`,
 `public/{index,tableau-de-bord}.html`, `public/_routes.json`, `public/logo-ia-dakar.jpg`, `wrangler.toml`.
+
+`src/quantum.js` est aussi indispensable (Quantum horaire). Aucune migration supplémentaire n'est nécessaire pour cette rubrique.

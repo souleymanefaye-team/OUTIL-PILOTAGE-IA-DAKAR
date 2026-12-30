@@ -17,6 +17,7 @@ const NAV = [
   ["book-open", "Moyen", "/tableau-de-bord#/r/cf"],
   ["graduation-cap", "Moyen Secondaire", "/tableau-de-bord#/r/sec"],
   ["book-marked", "Daara / EBJA", "/tableau-de-bord#/r/daara"],
+  ["clock", "Quantum horaire", "/tableau-de-bord#/qh"],
   ["bar-chart-3", "Pilotage & Rapports", "/tableau-de-bord#/pilotage"]
 ];
 
