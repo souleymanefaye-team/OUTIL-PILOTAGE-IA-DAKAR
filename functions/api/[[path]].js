@@ -2,11 +2,12 @@
 import C from "../../src/config.js";
 import { KEYS as DK, dipeCheck } from "../../src/dipe.js";
 import { INTS as QI, HOURS as QH, TEXTS as QT, TRIM } from "../../src/quantum.js";
+import { NKEYS as PN, PKEYS as PP, TEXTS as PT, TRIM as PTRIM, NIVEAUX as PNIV, pharesCheck } from "../../src/phares.js";
 import { hashPw, checkPw, token, sha256 } from "../../src/crypto.js";
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
 const E = (s, m) => J({ error: m }, s);
-const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh"];
+const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph"];
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
 const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const adm = u => u.profil === "admin";
@@ -187,6 +188,42 @@ async function quantum(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
+// PHARES : chaque IEF ne voit que son propre rapport ; l'administration (admin, IA, planificateur, chargé de bureau PHARES) voit tout.
+const phAll = u => ["admin", "ia", "pl", "b:ph"].includes(u.profil);
+const phOwn = u => /^[ia]:/.test(u.profil) ? u.profil.slice(2) : null;
+async function phares(db, u, m, b, body) {
+  if (m === "GET" && !b) {
+    const own = phAll(u) ? null : phOwn(u); if (!phAll(u) && !own) return J({ items: [] });
+    const { results } = await (own ? db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ph' AND deleted = 0 AND ief = ?").bind(own) : db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ph' AND deleted = 0")).all();
+    return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} return { id: x.id, an: x.an, t: x.com, ief: x.ief, st: x.st === "valide" ? "valide" : "saisi", par: x.par, ts: x.ts, d }; }) });
+  }
+  if (!b) return E(405, "Méthode non autorisée");
+  if (m === "PUT") {
+    const { an, t, ief } = body, d = body.d || {};
+    if (!/^\d{4}-\d{4}$/.test(String(an)) || !PTRIM.includes(t) || !C.IEF.includes(ief) || b !== "ph_" + an + "_" + t + "_" + C.IEF.indexOf(ief)) return E(400, "Données invalides");
+    const st = body.st === "valide" ? "valide" : "saisi";
+    if (!(st === "valide" ? vr(u, "ph", ief) : wr(u, "ph", ief))) return E(403, "Droits insuffisants");
+    const ex = await db.prepare("SELECT st, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (ex && !ex.deleted && ex.st === "valide" && !vr(u, "ph", ief)) return E(403, "Fiche validée : modification réservée à l'inspecteur ou au chargé de bureau");
+    const o = {};
+    for (const k of PN) { const v = d[k] === undefined ? 0 : d[k]; if (!num(v)) return E(400, "Valeur invalide : " + k); o[k] = v; }
+    for (const k of PP) { const v = d[k] == null ? "" : d[k]; if (!["", "o", "n"].includes(v)) return E(400, "Valeur invalide : " + k); o[k] = v; }
+    for (const k of PT) { const v = d[k] == null ? "" : String(d[k]); if (v.length > 3000) return E(400, "Texte trop long : " + k); o[k] = v.trim(); }
+    const act = Array.isArray(d.act) ? d.act : []; if (act.length > 30) return E(400, "Trop de lignes d'activités (30 maximum)");
+    o.act = []; for (const x of act) { const a = String(x && x.a || "").trim(), ob = String(x && x.o || "").trim(), n = x && x.n || ""; if (a.length > 500 || ob.length > 500 || !["", ...PNIV].includes(n)) return E(400, "Activité invalide"); if (a || ob || n) o.act.push({ a, n, o: ob }); }
+    const err = pharesCheck(o); if (err.length) return E(400, err[0]);
+    await db.prepare("INSERT INTO fiches(id, r, an, ief, com, st, data, par, ts, deleted) VALUES(?, 'ph', ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET st = excluded.st, data = excluded.data, par = excluded.par, ts = excluded.ts, deleted = 0")
+      .bind(b, an, ief, t, st, JSON.stringify(o), u.email, now()).run();
+    return J({ ok: 1 });
+  }
+  if (m === "DELETE") {
+    const x = await db.prepare("SELECT ief, r, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (!x || x.deleted || x.r !== "ph") return J({ ok: 1 }); if (!vr(u, "ph", x.ief)) return E(403, "Droits insuffisants");
+    await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
+  }
+  return E(405, "Méthode non autorisée");
+}
+
 export async function onRequest({ request, env }) {
   const db = env.DB; if (!db) return E(500, "Base de données non liée : le binding « DB » est manquant");
   const url = new URL(request.url), [a, b] = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean), m = request.method;
@@ -206,11 +243,12 @@ export async function onRequest({ request, env }) {
     if (a === "users") return await users(db, u, m, b, body);
     if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "quantum") return await quantum(db, u, m, b, body);
+    if (a === "phares") return await phares(db, u, m, b, body);
     if (a === "diagnostic" && m === "GET") return await diagnostic(db, u);
     if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
-      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?`).bind(since)));
+      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh')" : ""}`).bind(since)));
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
