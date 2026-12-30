@@ -6,24 +6,6 @@
  * et délègue tout le reste aux assets statiques de ./public.
  */
 
-  import * as etab from "../functions/api/etab.js";
-+ import * as dipe from "../functions/api/dipe.js";
-
-  const ROUTES = {
-    …
-    "/api/indicators": indicators,
--   "/api/data": data
-+   "/api/data": data,
-+   "/api/dipe": dipe
-  };
-
-  const DYNAMIC = [
-    { prefix: "/api/ief/", mod: ief },
--   { prefix: "/api/etab/", mod: etab }
-+   { prefix: "/api/etab/", mod: etab },
-+   { prefix: "/api/dipe/", mod: dipe }
-  ];
-
 import * as login from "../functions/api/login.js";
 import * as logout from "../functions/api/logout.js";
 import * as session from "../functions/api/session.js";
@@ -31,6 +13,7 @@ import * as indicators from "../functions/api/indicators.js";
 import * as data from "../functions/api/data.js";
 import * as ief from "../functions/api/ief.js";
 import * as etab from "../functions/api/etab.js";
+import * as dipe from "../functions/api/dipe.js";
 
 const ROUTES = {
   "/api/login": login,
@@ -39,13 +22,15 @@ const ROUTES = {
   // Alias : d'anciennes versions de la page appellent /api/me
   "/api/me": session,
   "/api/indicators": indicators,
-  "/api/data": data
+  "/api/data": data,
+  "/api/dipe": dipe
 };
 
-// Routes dynamiques : /api/ief/:id, /api/etab/:id
+// Routes dynamiques : /api/ief/:id, /api/etab/:id, /api/dipe/:id
 const DYNAMIC = [
   { prefix: "/api/ief/", mod: ief },
-  { prefix: "/api/etab/", mod: etab }
+  { prefix: "/api/etab/", mod: etab },
+  { prefix: "/api/dipe/", mod: dipe }
 ];
 
 function json(body, status = 200) {
@@ -85,6 +70,7 @@ export default {
         const fn =
           m === "PUT" ? d.mod.onRequestPut :
           m === "DELETE" ? d.mod.onRequestDelete :
+          m === "POST" ? d.mod.onRequestPost :
           m === "GET" ? d.mod.onRequestGet : null;
         if (fn) return fn(context);
         return json({ error: "Méthode non autorisée." }, 405);
