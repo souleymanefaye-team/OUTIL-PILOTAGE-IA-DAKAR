@@ -206,7 +206,7 @@ function bindParam(){if(!isAdm())return;
  if(S.ptab==="cal"){bindYear();document.querySelectorAll("[data-cs]").forEach(function(b){b.onclick=async function(){var r=b.dataset.cs,v=document.querySelector('[data-cr="'+r+'"]').value;if(!v){msg("Choisissez une date.",1);return}
   try{await api("/api/cal/"+S.an+"_"+r,{method:"PUT",body:{an:S.an,r:r,date:v}});await load();render();var m=$("#msg");m.textContent="Date enregistrée pour "+RK[r].t+".";m.className="msg k"}catch(e){msg(e.message,1)}}})}}
 
-function nav(){var cur=location.hash||"#/accueil";var l=[["#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
+function nav(){var cur=location.hash||"#/accueil";var l=[["/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
  $("#nav").innerHTML=l.map(function(x){return '<a href="'+x[0]+'"'+(cur===x[0]?' class="on"':'')+'>'+h(x[1])+'</a>'}).join("")}
 function yearSel(){return '<select id="an" aria-label="Année scolaire">'+YEARS.map(function(y){return '<option'+(y===S.an?' selected':'')+'>'+y+'</option>'}).join("")+'</select>'}
 function bindYear(){var e=$("#an");if(e)e.onchange=function(){S.an=e.value;S.form=null;render()}}
@@ -297,7 +297,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
  else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
- else{el.innerHTML=home();bindYear()}}
+ else{if(!c||c==="#/accueil"||c==="#"){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
 
 (function th(){var t=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
  function ap(t){document.documentElement.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀":"☾"}
