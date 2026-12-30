@@ -23,14 +23,14 @@ const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m ||
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i || (hasDr(u, "w:" + r) && inScope(u, i));                             // saisit
 const planif = u => ["admin", "ia", "pl"].includes(u.profil) || hasDr(u, "cal");
-const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar" };
+const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "" };
 const mailRe = d => new RegExp("^[a-z0-9]+([._-][a-z0-9]+)*@" + String(d).replace(/\./g, "\\.") + "$");
 async function getSet(db) { const o = { ...DEF }; try { const { results } = await db.prepare("SELECT k, v FROM settings").all(); for (const r of results) if (r.k in DEF) o[r.k] = typeof DEF[r.k] === "number" ? +r.v : r.v; } catch (e) { /* migration 0008 non appliquée : valeurs par défaut */ } return o; }
-const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80 };
+const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
 const parseDr = v => { try { const a = JSON.parse(v || "[]"); return okDroits(a) ? a : []; } catch (e) { return []; } };
 const tempPw = () => { const al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; for (;;) { const p = [...crypto.getRandomValues(new Uint8Array(12))].map(x => al[x % al.length]).join(""); if (/\d/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)) return p; } };
 const nameOf = em => { const l = em.split("@")[0], [p, ...n] = l.split(/[._]/); const cap = w => w.split("-").map(x => x.charAt(0).toUpperCase() + x.slice(1)).join("-"); return n.length ? { prenom: cap(p), nom: n.map(cap).join(" ") } : { prenom: "", nom: cap(p) }; };
-let NEW8, NEW8T = 0;   // null/undefined = inconnu ; true/false une fois testé (migration 0008 appliquée ou non)
+let LVL = 2, LVLT = 0;   // niveau de schéma détecté : 0 = base, 1 = migration 0008, 2 = migration 0009
 async function audit(db, actor, action, cible, detail) { try { await db.prepare("INSERT INTO audit(ts, actor, action, cible, detail) VALUES(?, ?, ?, ?, ?)").bind(Date.now(), actor || "", action, cible || "", detail || "").run(); } catch (e) { /* journal indisponible : migration 0008 non appliquée */ } }
 const num = v => Number.isInteger(v) && v >= 0 && v <= 1e7;
 const idOf = (r, an, i, c) => C.U[r] ? [r, an, C.IEF.indexOf(i), C.hs(c)].join("_") : [r, an, C.IEF.indexOf(i), C.GEO[i].indexOf(c)].join("_");
@@ -43,13 +43,16 @@ async function session(db, request) {
   const nw = ck.find(s => s.startsWith("ief_session=")), ol = ck.find(s => s.startsWith("sid="));
   const tk = nw ? nw.slice(12) : ol ? ol.slice(4) : null; if (!tk) return null;
   const th = await sha256(tk), exp = nw ? Math.floor(now() / 1000) : now();
-  let u;
-  if (NEW8 !== false || Date.now() - NEW8T > 60000) {
-    try { u = await db.prepare("SELECT u.id, u.email, u.profil, u.droits, u.must_change FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1").bind(th, exp).first(); NEW8 = true; }
-    catch (e) { if (!/droits|must_change/i.test(String(e && e.message))) throw e; NEW8 = false; NEW8T = Date.now(); }
+  const sel = ["u.id, u.email, u.profil", "u.id, u.email, u.profil, u.droits, u.must_change", "u.id, u.email, u.profil, u.droits, u.must_change, (SELECT m.droits FROM modeles m WHERE m.id = u.modele_id) AS mdroits"];
+  const from = " FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1";
+  let u, lvl = LVL < 2 && Date.now() - LVLT > 60000 ? 2 : LVL;
+  for (; lvl >= 0; lvl--) {
+    try { u = await db.prepare("SELECT " + sel[lvl] + from).bind(th, exp).first(); break; }
+    catch (e) { if (!/droits|must_change|modele|no such/i.test(String(e && e.message))) throw e; }
   }
-  if (NEW8 === false) u = await db.prepare("SELECT u.id, u.email, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1").bind(th, exp).first();
-  return u ? { ...u, th, dr: parseDr(u.droits), mc: !!u.must_change } : null;
+  if (lvl < 0) lvl = 0;
+  if (lvl !== LVL) { LVL = lvl; LVLT = Date.now(); }
+  return u ? { ...u, th, dr: [...new Set([...parseDr(u.droits), ...parseDr(u.mdroits)])], mc: !!u.must_change } : null;
 }
 async function login(db, request, body, url) {
   const ip = request.headers.get("CF-Connecting-IP") || "?", t = now();
@@ -86,44 +89,104 @@ async function putFiche(db, u, id, b) {
   return J({ ok: 1 });
 }
 
-async function users(db, u, m, b, body) {
+const INVITE_SQL_ERR = /modele_id|etat|echecs|verrou_jusqua|invite_hash|invite_exp|modeles/i;
+const MIG9 = "Migration 0009 non appliquée sur la base D1 (invitations, modèles de droits, verrouillage).";
+const userRow = async (db, id) => { try { return await db.prepare("SELECT email, profil, actif, etat FROM users WHERE id = ?").bind(id).first(); } catch (e) { return await db.prepare("SELECT email, profil, actif FROM users WHERE id = ?").bind(id).first(); } };
+
+async function sendMail(env, set, to, sujet, texte, html) {
+  const key = env && env.RESEND_API_KEY, from = set.mail_from || (env && env.MAIL_FROM) || "";
+  if (!key || !from) return { ok: false, raison: "non_configure" };
+  try {
+    const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Authorization": "Bearer " + key, "Content-Type": "application/json" }, body: JSON.stringify({ from, to: [to], subject: sujet, text: texte, html }) });
+    if (!r.ok) { let d = ""; try { d = (await r.json()).message || ""; } catch (e) {} return { ok: false, raison: "echec", detail: d || ("HTTP " + r.status) }; }
+    return { ok: true };
+  } catch (e) { return { ok: false, raison: "echec", detail: String(e && e.message || e) }; }
+}
+async function invite(db, env, set, url, id, email, prenom, h) {
+  const tk = token(), exp = now() + (+set.invite_h || 72) * 3600000;
+  await db.prepare("UPDATE users SET invite_hash = ?, invite_exp = ?, etat = 'invite', actif = 0 WHERE id = ?").bind(await sha256(tk), exp, id).run();
+  const link = url.origin + "/invitation.html?t=" + tk, ia = set.nom_ia;
+  const texte = "Bonjour" + (prenom ? " " + prenom : "") + ",\n\nUn compte vous a été créé sur la plateforme de pilotage de l'" + ia + ".\n\nPour activer votre accès, ouvrez le lien ci-dessous et choisissez votre mot de passe (lien valable " + (+set.invite_h || 72) + " h) :\n" + link + "\n\nVotre accès sera ensuite validé par l'administrateur.\n\n" + ia;
+  const html = "<p>Bonjour" + (prenom ? " " + prenom : "") + ",</p><p>Un compte vous a été créé sur la plateforme de pilotage de l'" + ia + ".</p><p><a href=\"" + link + "\" style=\"background:#006837;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;display:inline-block\">Activer mon compte</a></p><p style=\"color:#475569\">Lien valable " + (+set.invite_h || 72) + " h. Après avoir choisi votre mot de passe, votre accès sera validé par l'administrateur.</p><p style=\"color:#64748B;font-size:12px\">Si le bouton ne fonctionne pas : " + link + "</p>";
+  const mail = await sendMail(env, set, email, "Activation de votre compte — " + ia, texte, html);
+  return { link, mail, expire: exp };
+}
+
+async function users(db, u, m, b, body, env, url) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
-  const full = "SELECT id, email, profil, actif, prenom, nom, telephone, droits, must_change, last_login FROM users ORDER BY email", old = "SELECT id, email, profil, actif, prenom, nom, telephone FROM users ORDER BY email";
+  const SET = await getSet(db);
+  const sels = ["SELECT id, email, profil, actif, prenom, nom, telephone, droits, must_change, last_login, modele_id, etat, echecs, verrou_jusqua FROM users ORDER BY email", "SELECT id, email, profil, actif, prenom, nom, telephone, droits, must_change, last_login FROM users ORDER BY email", "SELECT id, email, profil, actif, prenom, nom, telephone FROM users ORDER BY email"];
   if (!b && m === "GET") {
-    let rows; try { rows = (await db.prepare(full).all()).results; } catch (e) { if (!/droits|must_change|last_login/i.test(String(e && e.message))) throw e; rows = (await db.prepare(old).all()).results; }
-    return J({ users: rows.map(x => ({ id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null })), domaine: (await getSet(db)).mail_domain, migration: NEW8 !== false });
+    let rows, lv = 0; for (; lv < 3; lv++) { try { rows = (await db.prepare(sels[lv]).all()).results; break; } catch (e) { if (lv === 2) throw e; } }
+    const t = now();
+    return J({ users: rows.map(x => ({ id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null, modeleId: x.modele_id || null, etat: x.etat || "actif", verrou: (x.verrou_jusqua || 0) > t, verrouJusqua: (x.verrou_jusqua || 0) > t ? x.verrou_jusqua : 0, echecs: x.echecs || 0 })), domaine: SET.mail_domain, migration: lv <= 1, migration9: lv === 0, mail: !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)) });
   }
   if (!b && m === "POST") {
-    const email = String(body.email || "").trim().toLowerCase(), SET = await getSet(db);
+    const email = String(body.email || "").trim().toLowerCase();
     if (!mailRe(SET.mail_domain).test(email) || email.length > 80) return E(400, "Adresse professionnelle requise, au format prenom.nom@" + SET.mail_domain);
     if (!okProfil(body.profil)) return E(400, "Profil invalide");
     const droits = body.droits === undefined ? [] : body.droits; if (!okDroits(droits)) return E(400, "Droits invalides");
-    const manual = body.password !== undefined && String(body.password) !== "";
-    if (manual && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
-    const pw = manual ? String(body.password) : tempPw(), nm = nameOf(email), prenom = txt(body.prenom) || nm.prenom, nom = txt(body.nom) || nm.nom;
+    const mode = body.mode === "mdp" ? "mdp" : "invitation", mid = body.modeleId ? +body.modeleId : null;
+    const nm = nameOf(email), prenom = txt(body.prenom) || nm.prenom, nom = txt(body.nom) || nm.nom, tel = txt(body.telephone);
+    if (mid) { try { if (!(await db.prepare("SELECT id FROM modeles WHERE id = ?").bind(mid).first())) return E(400, "Modèle de droits introuvable"); } catch (e) { return E(409, MIG9); } }
+    let pw = null, id;
     try {
-      try { await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, 1)").bind(email, body.profil, await hashPw(pw), now(), prenom, nom, txt(body.telephone), JSON.stringify(droits)).run(); }
-      catch (e) {
-        if (!/droits|must_change/i.test(String(e && e.message))) throw e;
-        if (droits.length) return E(409, "Migration 0008 non appliquée sur la base D1 : les droits par utilisateur ne peuvent pas être enregistrés.");
-        await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone) VALUES(?, ?, ?, 1, ?, ?, ?, ?)").bind(email, body.profil, await hashPw(pw), now(), prenom, nom, txt(body.telephone)).run();
+      if (mode === "invitation") {
+        const tmp = await hashPw(token());
+        const r = await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change, modele_id, etat) VALUES(?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, 'invite')").bind(email, body.profil, tmp, now(), prenom, nom, tel, JSON.stringify(droits), mid).run();
+        id = (await db.prepare("SELECT id FROM users WHERE email = ?").bind(email).first()).id;
+      } else {
+        const manual = body.password !== undefined && String(body.password) !== "";
+        if (manual && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
+        pw = manual ? String(body.password) : tempPw();
+        try {
+          if (mid) await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change, modele_id) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, 1, ?)").bind(email, body.profil, await hashPw(pw), now(), prenom, nom, tel, JSON.stringify(droits), mid).run();
+          else await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change) VALUES(?, ?, ?, 1, ?, ?, ?, ?, ?, 1)").bind(email, body.profil, await hashPw(pw), now(), prenom, nom, tel, JSON.stringify(droits)).run();
+        }
+        catch (e) {
+          const mm = String(e && e.message); if (/UNIQUE|constraint/i.test(mm)) throw e;
+          if (mid) return E(409, MIG9);
+          if (!/droits|must_change/i.test(mm)) throw e;
+          if (droits.length) return E(409, "Migration 0008 non appliquée sur la base D1 : les droits par utilisateur ne peuvent pas être enregistrés.");
+          await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone) VALUES(?, ?, ?, 1, ?, ?, ?, ?)").bind(email, body.profil, await hashPw(pw), now(), prenom, nom, tel).run();
+        }
       }
-    } catch (e) { if (/UNIQUE|constraint/i.test(String(e && e.message))) return E(409, "Cette adresse est déjà utilisée"); throw e; }
-    await audit(db, u.email, "Création de compte", email, "Profil : " + body.profil + (droits.length ? " · droits : " + droits.join(", ") : ""));
-    return J({ ok: 1, email, tempPassword: pw });
+    } catch (e) { const mm = String(e && e.message); if (/UNIQUE|constraint/i.test(mm)) return E(409, "Cette adresse est déjà utilisée"); if (INVITE_SQL_ERR.test(mm)) return E(409, MIG9); throw e; }
+    await audit(db, u.email, "Création de compte", email, "Profil : " + body.profil + (mid ? " · modèle n°" + mid : "") + (droits.length ? " · droits : " + droits.join(", ") : "") + " · accès : " + (mode === "invitation" ? "invitation" : "mot de passe provisoire"));
+    if (mode === "invitation") {
+      const inv = await invite(db, env, SET, url, id, email, prenom);
+      await audit(db, u.email, "Invitation " + (inv.mail.ok ? "envoyée" : "générée"), email, inv.mail.ok ? "e-mail envoyé" : "lien à transmettre manuellement (" + (inv.mail.raison || "") + ")");
+      return J({ ok: 1, mode, email, link: inv.link, expire: inv.expire, envoi: inv.mail.ok ? "envoye" : inv.mail.raison, detail: inv.mail.detail || "" });
+    }
+    return J({ ok: 1, mode, email, tempPassword: pw });
   }
   const id = +b; if (!Number.isInteger(id)) return E(400, "Identifiant invalide");
   const self = id === u.id;
-  const cur0 = await db.prepare("SELECT email, profil, actif FROM users WHERE id = ?").bind(id).first(); if (!cur0 && m !== "DELETE") return E(404, "Utilisateur introuvable");
+  const cur0 = await userRow(db, id); if (!cur0 && m !== "DELETE") return E(404, "Utilisateur introuvable");
   if (m === "PATCH") {
-    if (self && (body.profil !== undefined || body.actif !== undefined || body.droits !== undefined)) return E(403, "Vous ne pouvez pas modifier votre propre profil, vos droits ni votre statut");
+    if (self && (body.profil !== undefined || body.actif !== undefined || body.droits !== undefined || body.modeleId !== undefined)) return E(403, "Vous ne pouvez pas modifier votre propre profil, vos droits ni votre statut");
     if (body.profil !== undefined && !okProfil(body.profil)) return E(400, "Profil invalide");
     if (body.droits !== undefined && !okDroits(body.droits)) return E(400, "Droits invalides");
-    if (body.password !== undefined && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
-    const st = [], det = []; let temp = null;
+    if (body.password !== undefined && String(body.password) !== "" && String(body.password).length < 8) return E(400, "Mot de passe : 8 caractères minimum");
+    const st = [], det = []; let temp = null, extra = {};
+    if (body.deverrouiller === true) { st.push(db.prepare("UPDATE users SET echecs = 0, verrou_jusqua = 0 WHERE id = ?").bind(id)); det.push("compte déverrouillé"); }
+    if (body.valider === true) {
+      if ((cur0.etat || "actif") !== "attente") return E(409, "Ce compte n'est pas en attente de validation");
+      st.push(db.prepare("UPDATE users SET etat = 'actif', actif = 1, must_change = 0 WHERE id = ?").bind(id)); det.push("compte validé");
+    }
+    if (body.renvoyer === true) {
+      if (!["invite", "attente"].includes(cur0.etat || "actif")) return E(409, "Ce compte n'a pas d'invitation en cours");
+      const row = await db.prepare("SELECT prenom FROM users WHERE id = ?").bind(id).first(), inv = await invite(db, env, SET, url, id, cur0.email, row && row.prenom);
+      extra = { link: inv.link, envoi: inv.mail.ok ? "envoye" : inv.mail.raison, detail: inv.mail.detail || "" }; det.push("nouvelle invitation");
+    }
+    if (body.modeleId !== undefined) {
+      const mid = body.modeleId ? +body.modeleId : null;
+      try { if (mid && !(await db.prepare("SELECT id FROM modeles WHERE id = ?").bind(mid).first())) return E(400, "Modèle de droits introuvable"); } catch (e) { return E(409, MIG9); }
+      st.push(db.prepare("UPDATE users SET modele_id = ? WHERE id = ?").bind(mid, id)); det.push("modèle : " + (mid ? "n°" + mid : "aucun"));
+    }
     if (body.email !== undefined) {
       const em = String(body.email).trim().toLowerCase();
-      if (em !== cur0.email) { const SET = await getSet(db); if (!mailRe(SET.mail_domain).test(em) || em.length > 80) return E(400, "Adresse professionnelle requise, au format prenom.nom@" + SET.mail_domain); st.push(db.prepare("UPDATE users SET email = ? WHERE id = ?").bind(em, id)); det.push("e-mail : " + cur0.email + " → " + em); }
+      if (em !== cur0.email) { if (!mailRe(SET.mail_domain).test(em) || em.length > 80) return E(400, "Adresse professionnelle requise, au format prenom.nom@" + SET.mail_domain); st.push(db.prepare("UPDATE users SET email = ? WHERE id = ?").bind(em, id)); det.push("e-mail : " + cur0.email + " → " + em); }
     }
     if (body.prenom !== undefined || body.nom !== undefined || body.telephone !== undefined) {
       const cur = await db.prepare("SELECT prenom, nom, telephone FROM users WHERE id = ?").bind(id).first();
@@ -135,16 +198,82 @@ async function users(db, u, m, b, body) {
     if (body.reset === true || (body.password !== undefined && String(body.password) !== "")) {
       temp = body.password !== undefined && String(body.password) !== "" ? String(body.password) : tempPw();
       st.push(db.prepare("UPDATE users SET hash = ? WHERE id = ?").bind(await hashPw(temp), id)); det.push("mot de passe réinitialisé");
-      if (!self) { st.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id)); if (NEW8 !== false) st.push(db.prepare("UPDATE users SET must_change = 1 WHERE id = ?").bind(id)); }
+      if (!self) { st.push(db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id)); if (LVL >= 1) st.push(db.prepare("UPDATE users SET must_change = 1 WHERE id = ?").bind(id)); }
     }
-    if (!st.length) return J({ ok: 1 });
-    try { await db.batch(st); }
-    catch (e) { const mm = String(e && e.message); if (/droits|must_change/i.test(mm)) return E(409, "Migration 0008 non appliquée sur la base D1 (droits par utilisateur / changement de mot de passe obligatoire)."); if (/UNIQUE|constraint/i.test(mm)) return E(409, "Cette adresse est déjà utilisée"); throw e; }
-    await audit(db, u.email, body.reset === true ? "Réinitialisation du mot de passe" : "Modification de compte", cur0.email, det.join(" · "));
-    return J(temp ? { ok: 1, tempPassword: temp } : { ok: 1 });
+    if (!st.length && !extra.link) return J({ ok: 1 });
+    try { if (st.length) await db.batch(st); }
+    catch (e) { const mm = String(e && e.message); if (INVITE_SQL_ERR.test(mm)) return E(409, MIG9); if (/droits|must_change/i.test(mm)) return E(409, "Migration 0008 non appliquée sur la base D1 (droits par utilisateur / changement de mot de passe obligatoire)."); if (/UNIQUE|constraint/i.test(mm)) return E(409, "Cette adresse est déjà utilisée"); throw e; }
+    await audit(db, u.email, body.reset === true ? "Réinitialisation du mot de passe" : body.valider === true ? "Validation de compte" : body.deverrouiller === true ? "Déverrouillage de compte" : "Modification de compte", cur0.email, det.join(" · "));
+    if (body.valider === true) { const r = await sendMail(env, SET, cur0.email, "Votre compte est activé — " + SET.nom_ia, "Bonjour,\n\nVotre compte a été validé par l'administrateur. Vous pouvez vous connecter : " + url.origin + "\n\n" + SET.nom_ia, "<p>Bonjour,</p><p>Votre compte a été validé par l'administrateur. <a href=\"" + url.origin + "\">Se connecter</a></p>"); extra = { ...extra, notifie: r.ok }; }
+    return J({ ok: 1, ...(temp ? { tempPassword: temp } : {}), ...extra });
   }
   if (m === "DELETE") { if (self) return E(403, "Vous ne pouvez pas supprimer votre propre compte"); await db.batch([db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id), db.prepare("DELETE FROM users WHERE id = ?").bind(id)]); await audit(db, u.email, "Suppression de compte", cur0 ? cur0.email : String(id), ""); return J({ ok: 1 }); }
   return E(405, "Méthode non autorisée");
+}
+
+// ---- Invitation (routes publiques : le jeton à usage unique fait office d'authentification)
+async function invitationGet(db, url) {
+  const t = url.searchParams.get("t") || ""; if (t.length < 20) return E(404, "Lien invalide ou expiré");
+  let r; try { r = await db.prepare("SELECT email, prenom, nom FROM users WHERE invite_hash = ? AND invite_exp > ? AND etat = 'invite'").bind(await sha256(t), now()).first(); } catch (e) { return E(404, "Lien invalide ou expiré"); }
+  if (!r) return E(404, "Lien invalide ou expiré");
+  const SET = await getSet(db); return J({ email: r.email, prenom: r.prenom, nom: r.nom, pwMin: SET.pw_min, ia: SET.nom_ia });
+}
+async function invitationPost(db, body) {
+  const t = String(body.t || ""), pw = String(body.password || ""), SET = await getSet(db);
+  if (t.length < 20) return E(404, "Lien invalide ou expiré");
+  if (pw.length < SET.pw_min || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return E(400, "Mot de passe : " + SET.pw_min + " caractères minimum, avec au moins une lettre et un chiffre");
+  let r; try { r = await db.prepare("SELECT id, email FROM users WHERE invite_hash = ? AND invite_exp > ? AND etat = 'invite'").bind(await sha256(t), now()).first(); } catch (e) { return E(404, "Lien invalide ou expiré"); }
+  if (!r) return E(404, "Lien invalide ou expiré");
+  if (pw.toLowerCase().includes(r.email.split("@")[0].toLowerCase()) && r.email.split("@")[0].length >= 4) return E(400, "Le mot de passe ne doit pas contenir votre identifiant");
+  await db.prepare("UPDATE users SET hash = ?, etat = 'attente', invite_hash = NULL, invite_exp = NULL, must_change = 0, actif = 0 WHERE id = ?").bind(await hashPw(pw), r.id).run();
+  await audit(db, r.email, "Mot de passe défini via invitation", r.email, "en attente de validation par l'administrateur");
+  return J({ ok: 1 });
+}
+
+// ---- Modèles de droits
+async function modeles(db, u, m, b, body) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  try {
+    if (!b && m === "GET") {
+      const { results } = await db.prepare("SELECT m.id, m.nom, m.description, m.droits, (SELECT COUNT(*) FROM users x WHERE x.modele_id = m.id) AS n FROM modeles m ORDER BY m.nom").all();
+      return J({ items: results.map(x => ({ id: x.id, nom: x.nom, description: x.description, droits: parseDr(x.droits), n: x.n })) });
+    }
+    const nom = String(body.nom || "").replace(/\s+/g, " ").trim(), desc = txt(body.description), dr = body.droits === undefined ? [] : body.droits;
+    if (!b && m === "POST") {
+      if (nom.length < 3 || nom.length > 60) return E(400, "Nom du modèle : 3 à 60 caractères"); if (!okDroits(dr)) return E(400, "Droits invalides");
+      try { await db.prepare("INSERT INTO modeles(nom, description, droits, created) VALUES(?, ?, ?, ?)").bind(nom, desc, JSON.stringify(dr), now()).run(); } catch (e) { if (/UNIQUE|constraint/i.test(String(e && e.message))) return E(409, "Un modèle porte déjà ce nom"); throw e; }
+      await audit(db, u.email, "Création d'un modèle de droits", nom, dr.join(", ")); return J({ ok: 1 });
+    }
+    const id = +b; if (!Number.isInteger(id)) return E(400, "Identifiant invalide");
+    const cur = await db.prepare("SELECT nom FROM modeles WHERE id = ?").bind(id).first(); if (!cur) return E(404, "Modèle introuvable");
+    if (m === "PATCH") {
+      if (nom.length < 3 || nom.length > 60) return E(400, "Nom du modèle : 3 à 60 caractères"); if (!okDroits(dr)) return E(400, "Droits invalides");
+      try { await db.prepare("UPDATE modeles SET nom = ?, description = ?, droits = ? WHERE id = ?").bind(nom, desc, JSON.stringify(dr), id).run(); } catch (e) { if (/UNIQUE|constraint/i.test(String(e && e.message))) return E(409, "Un modèle porte déjà ce nom"); throw e; }
+      await audit(db, u.email, "Modification d'un modèle de droits", nom, dr.join(", ")); return J({ ok: 1 });
+    }
+    if (m === "DELETE") {
+      const n = (await db.prepare("SELECT COUNT(*) AS n FROM users WHERE modele_id = ?").bind(id).first()).n;
+      if (n) return E(409, "Ce modèle est attribué à " + n + " compte" + (n > 1 ? "s" : "") + " : retirez-le d'abord de ces comptes.");
+      await db.prepare("DELETE FROM modeles WHERE id = ?").bind(id).run(); await audit(db, u.email, "Suppression d'un modèle de droits", cur.nom, ""); return J({ ok: 1 });
+    }
+    return E(405, "Méthode non autorisée");
+  } catch (e) { if (/modeles/i.test(String(e && e.message))) return E(409, MIG9); throw e; }
+}
+
+// ---- Sauvegarde
+async function backup(db, u, url) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  const withHash = url.searchParams.get("hash") === "1";
+  const names = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'").all()).results.map(x => x.name).filter(n => !["sessions", "essais"].includes(n));
+  const tables = {}, counts = {};
+  for (const n of names) {
+    const { results } = await db.prepare("SELECT * FROM " + n).all();
+    tables[n] = n === "users" ? results.map(r => { const o = { ...r }; delete o.invite_hash; if (!withHash) delete o.hash; return o; }) : results; counts[n] = results.length;
+  }
+  const d = new Date(), stamp = d.toISOString().slice(0, 16).replace(/[:T]/g, "-");
+  try { await db.prepare("INSERT INTO settings(k, v) VALUES('backup_derniere', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(String(d.getTime())).run(); } catch (e) { /* migration 0008 */ }
+  await audit(db, u.email, "Sauvegarde de la base", "", (withHash ? "avec empreintes de mots de passe · " : "sans mots de passe · ") + Object.entries(counts).map(([k, v]) => k + ":" + v).join(", "));
+  return new Response(JSON.stringify({ application: "IA Dakar — pilotage", version: VERSION, date: d.toISOString(), mots_de_passe_inclus: withHash, comptes: counts, tables }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": "attachment; filename=\"sauvegarde-ia-dakar-" + stamp + ".json\"" } });
 }
 
 async function changePassword(db, u, body) {
@@ -157,7 +286,7 @@ async function changePassword(db, u, body) {
   if (!ok && /^[a-f0-9]{64}$/i.test(String(row && row.hash))) ok = (await sha256(cur)) === String(row.hash).toLowerCase();
   if (!ok) return E(403, "Mot de passe actuel incorrect");
   const st = [db.prepare("UPDATE users SET hash = ? WHERE id = ?").bind(await hashPw(nx), u.id), db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?").bind(u.id, u.th)];
-  if (NEW8 !== false) st.push(db.prepare("UPDATE users SET must_change = 0 WHERE id = ?").bind(u.id));
+  if (LVL >= 1) st.push(db.prepare("UPDATE users SET must_change = 0 WHERE id = ?").bind(u.id));
   await db.batch(st); await audit(db, u.email, "Changement de mot de passe", u.email, "");
   return J({ ok: 1 });
 }
@@ -228,6 +357,7 @@ async function diagnostic(db, u) {
   const T = (t, mig) => ({ ok: names.has(t), label: "Table « " + t + " »", fix: "Appliquer les migrations (" + mig + ") : npm run db:distante" });
   const checks = [T("users", "0001"), T("sessions", "0001"), T("fiches", "0001"), T("etab", "0001"), T("cal", "0001"), T("custom_profiles", "0003"), T("dipe_syntheses", "0004"),
     { ok: cu.has("droits") && cu.has("must_change") && cu.has("last_login") && names.has("audit") && names.has("settings"), label: "Droits par utilisateur, journal d'activité et paramètres (users, audit, settings)", fix: "Appliquer la migration 0008 : npm run db:distante" },
+    { ok: cu.has("modele_id") && cu.has("etat") && cu.has("echecs") && cu.has("verrou_jusqua") && cu.has("invite_hash") && names.has("modeles"), label: "Invitations, modèles de droits et verrouillage des comptes (users, modeles)", fix: "Appliquer la migration 0009 : npm run db:distante" },
     { ok: cu.has("prenom") && cu.has("telephone"), label: "Colonnes prénom / nom / téléphone (users)", fix: "Appliquer la migration 0002_user_details : npm run db:distante" },
     { ok: ce.has("typ"), label: "Colonne type de lycée (etab)", fix: "Appliquer la migration 0002_type_lycee : npm run db:distante" },
     { ok: ce.has("district") && ce.has("commune"), label: "Colonnes district / commune (etab) — import Excel", fix: "Appliquer la migration 0006 : npm run db:distante" },
@@ -318,21 +448,25 @@ export async function onRequest({ request, env }) {
       const u = await session(db, request); if (u) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(u.th).run();
       return J({ ok: 1 }, 200, { "Set-Cookie": cookie("", 0, url) });
     }
+    if (a === "invitation" && m === "GET") return await invitationGet(db, url);
+    if (a === "invitation" && m === "POST") return await invitationPost(db, body);
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc });
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u, url);
-    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
+    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)) } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
     if (a === "settings" && m === "PUT") {
       if (!adm(u)) return E(403, "Réservé à l'administrateur");
-      const ent = Object.entries(body || {}).filter(([k]) => k in DEF); if (!ent.length) return E(400, "Aucun paramètre valide");
+      const ent = Object.entries(body || {}).filter(([k]) => k in SETCHK); if (!ent.length) return E(400, "Aucun paramètre valide");
       for (const [k, v] of ent) if (!SETCHK[k](typeof v === "string" ? v.trim() : v)) return E(400, "Valeur invalide pour « " + k + " »");
       try { await db.batch(ent.map(([k, v]) => db.prepare("INSERT INTO settings(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, String(typeof v === "string" ? v.trim() : v)))); }
       catch (e) { if (/settings/i.test(String(e && e.message))) return E(409, "Migration 0008 non appliquée sur la base D1 (table des paramètres manquante)."); throw e; }
       await audit(db, u.email, "Modification des paramètres", "", ent.map(([k, v]) => k + " = " + v).join(" · "));
       return J({ ok: 1, ...(await getSet(db)) });
     }
-    if (a === "users") return await users(db, u, m, b, body);
+    if (a === "users") return await users(db, u, m, b, body, env, url);
+    if (a === "modeles") return await modeles(db, u, m, b, body);
+    if (a === "backup" && m === "GET") return await backup(db, u, url);
     if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "quantum") return await quantum(db, u, m, b, body);
     if (a === "phares") return await phares(db, u, m, b, body);

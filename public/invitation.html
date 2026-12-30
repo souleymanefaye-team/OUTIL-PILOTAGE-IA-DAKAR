@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Activation du compte — IA Dakar</title>
+<meta name="theme-color" content="#006837">
+<style>
+:root{--g:#006837;--gl:#E8F3EC;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0;--red:#DC2626;--bg:#F8FAFC}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:14px/1.5 "Inter","Plus Jakarta Sans","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased;padding:20px}
+.c{width:100%;max-width:440px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 30px rgba(15,23,42,.06);padding:28px}
+.o{display:flex;align-items:center;gap:12px;margin-bottom:20px}.o img{width:44px;height:44px;border-radius:50%;border:1px solid var(--line)}.o b{display:block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}.o span{font-size:13px;font-weight:600}
+h1{font-size:20px;margin:0 0 4px;letter-spacing:-.01em}p{margin:0 0 16px;color:var(--muted)}
+label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:14px 0 4px}
+.em{font-weight:600;color:var(--ink);background:var(--gl);border-radius:8px;padding:8px 12px;word-break:break-all}
+input{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px}input:focus{outline:2px solid var(--g);outline-offset:1px}
+.f{position:relative}.f button{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;padding:6px}
+.h{font-size:12px;color:var(--muted);margin-top:6px}.h.ok{color:var(--g)}
+.btn{margin-top:20px;width:100%;border:0;border-radius:8px;background:var(--g);color:#fff;font:inherit;font-weight:600;padding:11px;cursor:pointer}.btn:hover{background:#00532B}.btn[disabled]{opacity:.6;cursor:not-allowed}
+.e{margin-top:12px;color:var(--red);font-size:13px;min-height:18px}
+.n{display:flex;gap:10px;padding:12px 14px;border-radius:10px;background:var(--gl);color:#00532B;margin:0}.n.w{background:#FEF2F2;color:#B91C1C}
+.ft{margin-top:18px;font-size:11px;color:var(--muted);text-align:center}
+</style>
+</head>
+<body>
+<main class="c">
+  <div class="o"><img src="/logo-ia-dakar.jpg" alt="" width="44" height="44"><div><b>République du Sénégal</b><span id="ia">Inspection d’Académie de Dakar</span></div></div>
+  <div id="w"><p>Vérification du lien…</p></div>
+  <div class="ft">© <span id="yr"></span> — Ministère de l’Éducation nationale · SIGE-IA</div>
+</main>
+<script>
+(function(){"use strict";
+var $=function(i){return document.getElementById(i)},W=$("w"),T=new URLSearchParams(location.search).get("t")||"",min=10;
+$("yr").textContent=new Date().getFullYear();
+function esc(s){return String(s==null?"":s).replace(/[<>&"]/g,function(c){return{"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[c]})}
+function bad(m){W.innerHTML='<h1>Lien invalide</h1><p class="n w">'+esc(m||"Ce lien d’activation est invalide ou a expiré.")+'</p><p style="margin-top:14px">Demandez à l’administrateur de vous envoyer une nouvelle invitation.</p>'}
+function form(d){
+ min=d.pwMin||10;if(d.ia)$("ia").textContent=d.ia;
+ W.innerHTML='<h1>Activer mon compte</h1><p>Choisissez votre mot de passe. Votre accès sera ensuite validé par l’administrateur.</p><div class="em">'+esc(d.email)+'</div>'+
+ '<form id="f" novalidate><label for="p1">Mot de passe</label><div class="f"><input id="p1" type="password" autocomplete="new-password"><button type="button" id="t">Afficher</button></div><div class="h" id="h">'+min+' caractères minimum, avec au moins une lettre et un chiffre.</div>'+
+ '<label for="p2">Confirmer le mot de passe</label><input id="p2" type="password" autocomplete="new-password"><div class="e" id="e" role="alert"></div><button class="btn" id="b" type="submit">Enregistrer mon mot de passe</button></form>';
+ $("t").onclick=function(){var s=$("p1").type==="password";$("p1").type=s?"text":"password";$("p2").type=s?"text":"password";this.textContent=s?"Masquer":"Afficher"};
+ $("p1").oninput=function(){var v=this.value,ok=v.length>=min&&/[A-Za-z]/.test(v)&&/\d/.test(v);$("h").className="h"+(ok?" ok":"");$("h").textContent=ok?"Mot de passe conforme.":min+" caractères minimum, avec au moins une lettre et un chiffre."};
+ $("f").onsubmit=async function(ev){ev.preventDefault();var a=$("p1").value,b=$("p2").value,e=$("e");e.textContent="";
+  if(a.length<min||!/[A-Za-z]/.test(a)||!/\d/.test(a)){e.textContent=min+" caractères minimum, avec au moins une lettre et un chiffre.";return}
+  if(a!==b){e.textContent="La confirmation ne correspond pas au mot de passe.";return}
+  $("b").disabled=true;$("b").textContent="Enregistrement…";
+  try{var r=await fetch("/api/invitation",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({t:T,password:a})}),j={};try{j=await r.json()}catch(x){}
+   if(!r.ok){if(r.status===404){bad(j.error);return}e.textContent=j.error||"Enregistrement impossible.";$("b").disabled=false;$("b").textContent="Enregistrer mon mot de passe";return}
+   W.innerHTML='<h1>Mot de passe enregistré</h1><p class="n">Votre accès est en attente de validation par l’administrateur. Vous pourrez vous connecter dès qu’il l’aura validé.</p><p style="margin-top:14px"><a href="/" style="color:var(--g);font-weight:600">Aller à la page de connexion</a></p>'
+  }catch(x){e.textContent="Connexion impossible. Réessayez.";$("b").disabled=false;$("b").textContent="Enregistrer mon mot de passe"}}}
+if(T.length<20)bad();else fetch("/api/invitation?t="+encodeURIComponent(T)).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){x.ok?form(x.j):bad(x.j&&x.j.error)}).catch(function(){bad("Connexion impossible. Réessayez.")});
+})();
+</script>
+</body>
+</html>

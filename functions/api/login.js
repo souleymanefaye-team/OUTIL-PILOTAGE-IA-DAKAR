@@ -138,23 +138,62 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    const user = await env.DB.prepare(
-      "SELECT id, email, profil, hash, actif, prenom, nom, ief FROM users WHERE lower(email) = lower(?)"
-    ).bind(identifiant).first();
+    let user;
+    try {
+      user = await env.DB.prepare(
+        "SELECT id, email, profil, hash, actif, prenom, nom, ief, etat, echecs, verrou_jusqua FROM users WHERE lower(email) = lower(?)"
+      ).bind(identifiant).first();
+    } catch (e) {
+      // Migration 0009 non appliquée : connexion sans verrouillage par compte.
+      user = await env.DB.prepare(
+        "SELECT id, email, profil, hash, actif, prenom, nom, ief FROM users WHERE lower(email) = lower(?)"
+      ).bind(identifiant).first();
+    }
 
     const invalid = () => json({ error: "Identifiants incorrects." }, 401);
 
+    // Paramètres (durées de session, verrouillage) : valeurs par défaut si la table n'existe pas encore.
+    const cfg = { session_h: 0, remember_j: 0, lock_on: 1, lock_max: 5, lock_min: 15 };
+    try {
+      const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k IN ('session_h', 'remember_j', 'lock_on', 'lock_max', 'lock_min')").all();
+      for (const r of results) cfg[r.k] = parseInt(r.v, 10);
+    } catch (e) { /* migration 0008 non appliquée */ }
+
     if (!user) return invalid();
-    if (Number(user.actif) !== 1) return invalid();
+    const t0 = Date.now();
+
+    if (Number(user.verrou_jusqua || 0) > t0) {
+      const mn = Math.ceil((Number(user.verrou_jusqua) - t0) / 60000);
+      return json({ error: mn > 100000 ? "Compte verrouillé après plusieurs échecs de connexion. Contactez l'administrateur pour le débloquer." : "Compte temporairement verrouillé après plusieurs échecs de connexion. Réessayez dans " + mn + " minute" + (mn > 1 ? "s" : "") + " ou contactez l'administrateur." }, 423);
+    }
 
     const ok = await verifyPassword(password, user.hash);
-    if (!ok) return invalid();
+
+    if (Number(user.actif) !== 1) {
+      if (ok && user.etat === "attente") return json({ error: "Votre compte est en attente de validation par l'administrateur." }, 403);
+      return invalid();
+    }
+
+    if (!ok) {
+      if (cfg.lock_on === 1 && user.etat !== undefined) {
+        const n = Number(user.echecs || 0) + 1;
+        try {
+          if (n >= cfg.lock_max) {
+            const jusqua = cfg.lock_min === 0 ? 253402300799000 : t0 + cfg.lock_min * 60000;
+            await env.DB.prepare("UPDATE users SET echecs = 0, verrou_jusqua = ? WHERE id = ?").bind(jusqua, user.id).run();
+            try { await env.DB.prepare("INSERT INTO audit(ts, actor, action, cible, detail) VALUES(?, 'système', 'Compte verrouillé', ?, ?)").bind(t0, user.email, n + " échecs de connexion consécutifs" + (cfg.lock_min === 0 ? " · déblocage par l'administrateur" : " · " + cfg.lock_min + " min")).run(); } catch (e) { /* journal indisponible */ }
+            return json({ error: cfg.lock_min === 0 ? "Compte verrouillé après plusieurs échecs de connexion. Contactez l'administrateur pour le débloquer." : "Trop d'échecs : compte verrouillé pendant " + cfg.lock_min + " minute" + (cfg.lock_min > 1 ? "s" : "") + "." }, 423);
+          }
+          await env.DB.prepare("UPDATE users SET echecs = ? WHERE id = ?").bind(n, user.id).run();
+        } catch (e) { /* colonnes absentes */ }
+      }
+      return invalid();
+    }
+    if (Number(user.echecs || 0) > 0) { try { await env.DB.prepare("UPDATE users SET echecs = 0 WHERE id = ?").bind(user.id).run(); } catch (e) { /* ignoré */ } }
 
     let ttl = remember ? SESSION_TTL_LONG : SESSION_TTL;
-    try {
-      const { results } = await env.DB.prepare("SELECT k, v FROM settings WHERE k IN ('session_h', 'remember_j')").all();
-      for (const r of results) { const n = parseInt(r.v, 10); if (r.k === "session_h" && !remember && n >= 1 && n <= 24) ttl = n * 3600; if (r.k === "remember_j" && remember && n >= 1 && n <= 90) ttl = n * 86400; }
-    } catch (e) { /* migration 0008 non appliquée : durées par défaut */ }
+    if (!remember && cfg.session_h >= 1 && cfg.session_h <= 24) ttl = cfg.session_h * 3600;
+    if (remember && cfg.remember_j >= 1 && cfg.remember_j <= 90) ttl = cfg.remember_j * 86400;
     const session = await createSession(env, user.id, ttl);
     try { await env.DB.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(Date.now(), user.id).run(); } catch (e) { /* migration 0008 non appliquée */ }
 

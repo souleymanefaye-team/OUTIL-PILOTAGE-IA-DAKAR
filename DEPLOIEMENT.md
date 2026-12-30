@@ -15,3 +15,9 @@ IEF de l'Académie : Dakar-Plateau, Grand Dakar, Almadies, Parcelles Assainies (
 Migrations récentes : `0006_etab_district_commune.sql` (import Excel) et `0007_etab_statut.sql` (statut public / privé / communautaire). Paramètres › Diagnostic indique celles qui manquent.
 
 Migration `0008_droits_audit.sql` : droits par utilisateur, mot de passe provisoire obligatoire à changer, dernière connexion, journal d'activité et options générales (domaine e-mail, longueur du mot de passe, durée de session, année par défaut). À appliquer avec `npm run db:distante` ; sans elle, la plateforme continue de fonctionner avec les droits des profils et affiche un avertissement dans Paramètres.
+
+Migration `0009_modeles_invitation_verrou.sql` : modèles de droits, invitations par lien (page `/invitation.html`), verrouillage des comptes. Appliquer avec `npm run db:distante`.
+
+Envoi des invitations par e-mail (facultatif) : créer un compte chez Resend, vérifier le domaine d'envoi, puis ajouter la variable secrète `RESEND_API_KEY`
+dans Cloudflare Pages (Settings > Variables and secrets) et renseigner l'adresse d'expédition dans Paramètres > Sécurité et sauvegarde.
+Sans cette configuration, le lien d'activation s'affiche à l'écran et l'administrateur le transmet lui-même.
