@@ -154,12 +154,80 @@ function bindDipe(){bindYear();$("#csv").onclick=dipeCsv;
  var dl=$("#ddel");if(dl)dl.onclick=async function(){if(!confirm("Supprimer le formulaire DIPE de "+S.form.ief+" ?"))return;try{await api("/api/dipe/dipe_"+S.an+"_"+IEF.indexOf(S.form.ief),{method:"DELETE"});await load();render()}catch(x){msg(x.message,1)}}}
 
 
-var PT=[["users","Utilisateurs"],["etab","Établissements"],["cal","Calendrier de collecte"]];
+var PT=[["users","Utilisateurs"],["etab","Établissements"],["imp","Import Excel"],["cal","Calendrier de collecte"]];
 function isAdm(){return S.me&&S.me.role==="admin"}
 function profOpts(sel){return [["admin","Administrateur"],["ia","Inspection d’Académie"],["pl","Planificateur"],["i","Inspecteur d’IEF"],["a","Agent d’IEF"],["b","Chargé de bureau"]].map(function(o){return '<option value="'+o[0]+'"'+(o[0]===sel?" selected":"")+'>'+o[1]+'</option>'}).join("")}
 function profSplit(p){var a=String(p).split(":");return {t:a[1]===undefined?p:a[0],v:a[1]||""}}
 function scopeSel(t,v){if(t==="i"||t==="a")return '<select id="uv" aria-label="IEF">'+IEF.map(function(i){return '<option'+(i===v?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select>';
  if(t==="b")return '<select id="uv" aria-label="Rubrique">'+R.map(function(r){return '<option value="'+r.k+'"'+(r.k===v?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'</select>';return ''}
+
+var XL_URL="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js";
+function loadXLSX(){return window.XLSX?Promise.resolve():new Promise(function(ok,ko){var s=document.createElement("script");s.src=XL_URL;s.onload=ok;s.onerror=function(){ko(new Error("Impossible de charger le lecteur Excel (connexion Internet requise)."))};document.head.appendChild(s)})}
+function nrm(s){return String(s==null?"":s).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim()}
+function cleanNom(s){return String(s==null?"":s).replace(/\s+/g," ").trim()}
+var IEF_AL={"parcelles":"Parcelles Assainies","plateau":"Dakar-Plateau"};
+function iefOf(v){var n=nrm(v).replace(/^ief /,"");if(!n)return "";for(var i=0;i<IEF.length;i++)if(nrm(IEF[i])===n)return IEF[i];return IEF_AL[n]||""}
+function communeIef(v){var n=nrm(v);if(!n)return "";var f=[];IEF.forEach(function(i){if(GEO[i].some(function(c){return nrm(c)===n}))f.push(i)});return f.length===1?f[0]:""}
+function parseCsv(t){t=t.replace(/^\ufeff/,"");var l1=t.split(/\r?\n/)[0]||"",d=";";[";",",","\t"].forEach(function(c){if(l1.split(c).length>l1.split(d).length)d=c});
+ var rows=[],row=[],cur="",q=false;for(var i=0;i<t.length;i++){var c=t[i];if(q){if(c==='"'){if(t[i+1]==='"'){cur+='"';i++}else q=false}else cur+=c}else if(c==='"')q=true;else if(c===d){row.push(cur);cur=""}else if(c==="\n"||c==="\r"){if(c==="\r"&&t[i+1]==="\n")i++;row.push(cur);rows.push(row);row=[];cur=""}else cur+=c}
+ if(cur!==""||row.length){row.push(cur);rows.push(row)}return rows}
+function impProcess(raw,r,mode,defTyp){var hi=-1,col={};
+ for(var i=0;i<Math.min(raw.length,15);i++){var hs=raw[i].map(nrm);if(hs.indexOf("ief")>=0||hs.some(function(x){return x==="nom"||x.indexOf("nom ")===0||x.indexOf("etablissement")>=0})){hi=i;
+   hs.forEach(function(x,j){if(x==="ief")col.ief=j;else if(x==="district"||x.indexOf("district")===0)col.district=j;else if(x==="commune"||x.indexOf("commune")===0)col.commune=j;else if(x==="type"||x.indexOf("cycle")===0||x.indexOf("type ")===0)col.typ=j;else if(col.nom==null&&(x==="nom"||x.indexOf("nom ")===0||x.indexOf("etablissement")>=0||x.indexOf("ecole")>=0||x.indexOf("college")>=0||x.indexOf("lycee")>=0))col.nom=j});break}}
+ if(hi<0||col.nom==null)return {err:"Colonnes introuvables : le fichier doit contenir au minimum les colonnes IEF, DISTRICT, COMMUNE et NOM sur la première ligne."};
+ var have={},ex={};S.et.forEach(function(e){if(e.r===r)ex[e.ief+"|"+e.nom]=1});var out=[];
+ for(var k=hi+1;k<raw.length;k++){var x=raw[k],g=function(c){return c==null?"":cleanNom(x[c])};if(x.every(function(c){return cleanNom(c)===""}))continue;
+  var o={n:k+1,ief:"",district:g(col.district),commune:g(col.commune),nom:g(col.nom),typ:null,st:"new",msg:""},raw_ief=g(col.ief),a=iefOf(raw_ief),b=communeIef(o.commune);
+  if(mode==="commune"&&b)o.ief=b;else o.ief=a||b;
+  if(a&&b&&a!==b&&mode!=="commune")o.msg="Commune rattachée à l’IEF "+b+" (IEF du fichier conservée)";
+  if(a&&b&&a!==b&&mode==="commune")o.msg="Reclassé selon la commune (fichier : "+a+")";
+  if(!o.ief){o.st="err";o.msg=raw_ief?"IEF non reconnue : « "+raw_ief+" »":"IEF absente et commune inconnue"}
+  else if(!o.nom){o.st="err";o.msg="Nom manquant"}
+  else if(o.nom.length>150){o.st="err";o.msg="Nom trop long (150 caractères max.)"}
+  else{if(r==="sec"){var tv=col.typ!=null?nrm(x[col.typ]):"";o.typ=!tv?defTyp:tv.indexOf("court")>=0?"court":tv.indexOf("long")>=0?"long":null;if(!o.typ){o.st="err";o.msg="Type de lycée invalide (cycle long ou cycle court)"}}
+   if(o.st!=="err"){var key=o.ief+"|"+o.nom;if(have[key]){o.st="dup";o.msg="Doublon dans le fichier (même nom dans la même IEF)"}else{have[key]=1;o.st=ex[key]?"upd":"new"}}}
+  out.push(o)}
+ return {rows:out}}
+function impStats(rows){var s={tot:rows.length,new:0,upd:0,bad:0,by:{}};IEF.forEach(function(i){s.by[i]=0});rows.forEach(function(x){if(x.st==="new")s.new++;else if(x.st==="upd")s.upd++;else s.bad++;if((x.st==="new"||x.st==="upd")&&x.ief)s.by[x.ief]++});return s}
+var IST={new:'<span class="b ok">Nouveau</span>',upd:'<span class="b wip">Mise à jour</span>',err:'<span class="b no">Erreur</span>',dup:'<span class="b no">Doublon</span>'};
+function impView(){var I=S.imp=S.imp||{r:"elem",typ:"long",mode:"ief",rows:null,file:"",busy:false,res:null,err:""},r=I.r,st=I.rows?impStats(I.rows):null;
+ var pv="";if(st){var okn=st.new+st.upd;pv='<div class="card"><h2>Aperçu et contrôle — '+h(I.file)+'</h2><div class="grid" style="margin-bottom:14px"><div class="rc"><div class="muted">Lignes lues</div><div class="n">'+st.tot+'</div></div><div class="rc"><div class="muted">Nouveaux</div><div class="n">'+st.new+'</div></div><div class="rc"><div class="muted">Mises à jour</div><div class="n">'+st.upd+'</div></div><div class="rc"><div class="muted">Erreurs / doublons</div><div class="n" style="color:var(--red)">'+st.bad+'</div></div></div>'+
+  '<h3 style="font-size:14px;margin:0 0 6px">Classement par IEF (lignes valides)</h3><div class="tw"><table><thead><tr>'+IEF.map(function(i){return '<th class="n">'+h(i)+'</th>'}).join("")+'</tr></thead><tbody><tr>'+IEF.map(function(i){return '<td class="n"><b>'+st.by[i]+'</b></td>'}).join("")+'</tr></tbody></table></div>'+
+  '<div class="tw" style="margin-top:14px;max-height:420px;overflow:auto"><table><thead><tr><th class="n">Ligne</th><th>IEF</th><th>District</th><th>Commune</th><th>Nom</th>'+(r==="sec"?'<th>Type</th>':'')+'<th>Statut</th><th>Remarque</th></tr></thead><tbody>'+I.rows.slice(0,300).map(function(x){return '<tr class="'+(x.st==="err"||x.st==="dup"?"miss":"")+'"><td class="n">'+x.n+'</td><td>'+h(x.ief||"—")+'</td><td>'+h(x.district)+'</td><td>'+h(x.commune)+'</td><td><b>'+h(x.nom)+'</b></td>'+(r==="sec"?'<td>'+(x.typ?(x.typ==="long"?"Cycle long":"Cycle court"):"")+'</td>':'')+'<td>'+IST[x.st]+'</td><td class="muted" style="white-space:normal">'+h(x.msg)+'</td></tr>'}).join("")+'</tbody></table></div>'+(I.rows.length>300?'<p class="muted" style="font-size:13px">Aperçu limité aux 300 premières lignes ; toutes les lignes valides seront importées.</p>':'')+
+  '<div class="row"><button class="btn s" id="iGo" type="button"'+(okn&&!I.busy?'':' disabled')+'>'+(I.busy?"Import en cours…":"Importer "+okn+" établissement"+(okn>1?"s":""))+'</button><button class="btn" id="iClr" type="button"'+(I.busy?" disabled":"")+'>Annuler</button></div></div>'}
+ return '<div class="card"><h2>Importer des établissements depuis Excel</h2><p class="muted" style="margin:0 0 14px">Chaque établissement est rangé dans son IEF. Colonnes attendues : <b>IEF, DISTRICT, COMMUNE, NOM</b>'+(r==="sec"?' (et TYPE : cycle long ou cycle court, facultatif)':'')+'.</p>'+
+  '<div class="fg"><div><label class="f" for="ir">1. Rubrique</label><select id="ir">'+R.filter(function(x){return x.est}).map(function(x){return '<option value="'+x.k+'"'+(x.k===r?" selected":"")+'>'+h(x.t)+'</option>'}).join("")+'</select></div>'+
+  (r==="sec"?'<div><label class="f" for="it">Type par défaut des lycées</label><select id="it"><option value="long"'+(I.typ==="long"?" selected":"")+'>Cycle long (6e à la Terminale)</option><option value="court"'+(I.typ==="court"?" selected":"")+'>Cycle court (2nde à la Terminale)</option></select></div>':'')+
+  '<div><label class="f" for="im">Classement dans l’IEF</label><select id="im"><option value="ief"'+(I.mode==="ief"?" selected":"")+'>Selon la colonne IEF</option><option value="commune"'+(I.mode==="commune"?" selected":"")+'>Selon la commune (prioritaire)</option></select></div></div>'+
+  '<div class="row"><button class="btn" id="iMod" type="button">2. Télécharger le modèle Excel</button><div><label class="f" for="iFile">3. Fichier rempli (.xlsx, .xls, .csv)</label><input type="file" id="iFile" accept=".xlsx,.xls,.csv"></div><button class="btn" id="iExp" type="button">Exporter la liste actuelle</button></div>'+
+  (I.err?'<div class="al r" style="margin-top:12px">'+h(I.err)+'</div>':'')+(I.res?'<div class="al i" style="margin-top:12px">'+h(I.res)+'</div>':'')+'</div>'+pv}
+function dlBlob(b,n){var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=n;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500)}
+function impHead(r){return ["IEF","DISTRICT","COMMUNE","NOM"].concat(r==="sec"?["TYPE"]:[])}
+async function impModel(){var I=S.imp,r=I.r,hd=impHead(r);
+ try{await loadXLSX();var wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([hd]);ws["!cols"]=[{wch:24},{wch:22},{wch:24},{wch:44},{wch:14}].slice(0,hd.length);XLSX.utils.book_append_sheet(wb,ws,"Etablissements");
+  var aide=[["AIDE"],["Remplissez la feuille « Etablissements » à partir de la 2e ligne, une ligne par établissement."],["IEF : une des valeurs ci-dessous. Si l’IEF est vide, elle est déduite de la commune."],["NOM : unique dans une même IEF."]].concat(r==="sec"?[["TYPE : « cycle long » (6e à la Terminale) ou « cycle court » (2nde à la Terminale)."]]:[]).concat([[""],["IEF","Communes connues"]]);
+  IEF.forEach(function(i){aide.push([i,GEO[i].join(", ")])});var wa=XLSX.utils.aoa_to_sheet(aide);wa["!cols"]=[{wch:24},{wch:90}];XLSX.utils.book_append_sheet(wb,wa,"Aide");XLSX.writeFile(wb,"modele-import-"+r+".xlsx")}
+ catch(e){dlBlob(new Blob(["\ufeff"+hd.join(";")+"\r\n"],{type:"text/csv;charset=utf-8"}),"modele-import-"+r+".csv")}}
+async function impExport(){var r=S.imp.r,l=S.et.filter(function(e){return e.r===r}).sort(function(a,b){return a.ief.localeCompare(b.ief)||a.nom.localeCompare(b.nom,"fr")}),hd=impHead(r),
+ aoa=[hd].concat(l.map(function(e){return [e.ief,e.district||"",e.commune||"",e.nom].concat(r==="sec"?[e.typ==="court"?"Cycle court":"Cycle long"]:[])}));
+ try{await loadXLSX();var wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet(aoa);ws["!cols"]=[{wch:24},{wch:22},{wch:24},{wch:44},{wch:14}].slice(0,hd.length);XLSX.utils.book_append_sheet(wb,ws,"Etablissements");XLSX.writeFile(wb,"etablissements-"+r+".xlsx")}
+ catch(e){var q=function(v){v=String(v);return /[";\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};dlBlob(new Blob(["\ufeff"+aoa.map(function(x){return x.map(q).join(";")}).join("\r\n")],{type:"text/csv;charset=utf-8"}),"etablissements-"+r+".csv")}}
+function impRead(f){return new Promise(function(ok,ko){var rd=new FileReader();rd.onerror=function(){ko(new Error("Lecture du fichier impossible."))};
+ if(/\.csv$/i.test(f.name)){rd.onload=function(){var t=rd.result;if(t.indexOf("\ufffd")>=0){var r2=new FileReader();r2.onload=function(){ok(parseCsv(r2.result))};r2.readAsText(f,"windows-1252")}else ok(parseCsv(t))};rd.readAsText(f,"utf-8")}
+ else{rd.onload=async function(){try{await loadXLSX();var wb=XLSX.read(rd.result,{type:"array"}),ws=wb.Sheets[wb.SheetNames[0]];ok(XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:""}))}catch(e){ko(e)}};rd.readAsArrayBuffer(f)}})}
+function bindImp(){var I=S.imp;
+ $("#ir").onchange=function(){I.r=this.value;I.rows=null;I.res="";I.err="";render()};var it=$("#it");if(it)it.onchange=function(){I.typ=this.value;if(I.raw){var p=impProcess(I.raw,I.r,I.mode,I.typ);I.rows=p.rows;render()}};
+ $("#im").onchange=function(){I.mode=this.value;if(I.raw){var p=impProcess(I.raw,I.r,I.mode,I.typ);I.rows=p.rows;render()}};
+ $("#iMod").onclick=impModel;$("#iExp").onclick=impExport;
+ $("#iFile").onchange=async function(){var f=this.files[0];if(!f)return;I.err="";I.res="";
+  try{var raw=await impRead(f),p=impProcess(raw,I.r,I.mode,I.typ);if(p.err){I.err=p.err;I.rows=null;I.raw=null}else{I.raw=raw;I.rows=p.rows;I.file=f.name;if(!p.rows.length)I.err="Le fichier ne contient aucune ligne de données."}}catch(e){I.err=e.message}render()};
+ var c=$("#iClr");if(c)c.onclick=function(){I.rows=null;I.raw=null;I.err="";render()};
+ var g=$("#iGo");if(g)g.onclick=async function(){var items=I.rows.filter(function(x){return x.st==="new"||x.st==="upd"}).map(function(x){return {ief:x.ief,district:x.district,commune:x.commune,nom:x.nom,typ:x.typ}});
+  I.busy=true;I.err="";render();var cr=0,up=0;
+  try{for(var i=0;i<items.length;i+=200){var d=await api("/api/etab-import",{method:"POST",body:{r:I.r,items:items.slice(i,i+200)}});cr+=d.created;up+=d.updated}
+   I.res="Import terminé : "+cr+" établissement(s) créé(s), "+up+" mis à jour.";I.rows=null;I.raw=null;await load()}catch(e){I.err=e.message+(cr+up?" (déjà importés : "+(cr+up)+")":"")}
+  I.busy=false;render()}}
+
 function paramTabs(){return '<div class="tb" style="gap:6px">'+PT.map(function(t){return '<button type="button" class="btn'+(S.ptab===t[0]?" p":"")+'" data-pt="'+t[0]+'">'+t[1]+'</button>'}).join("")+'</div>'}
 function usersView(){var q=(S.uq||"").toLowerCase(),e=S.uedit,list=(S.us||[]).filter(function(u){return !q||(u.email+" "+u.prenom+" "+u.nom+" "+plabel(u.profil)).toLowerCase().indexOf(q)>=0});
  var ps=e?profSplit(e.profil):{t:"a",v:IEF[0]};
@@ -171,13 +239,13 @@ function usersView(){var q=(S.uq||"").toLowerCase(),e=S.uedit,list=(S.us||[]).fi
  '<div class="row"><button class="btn p" id="usave" type="button">'+(e&&e.id?"Enregistrer les modifications":"Créer le compte")+'</button>'+(e?'<button class="btn" id="ucancel" type="button">Annuler</button>':'')+'</div><div class="msg" id="msg" role="status"></div></div>'+
  '<div class="card"><div class="tb"><h2 style="margin:0">Comptes ('+list.length+')</h2><div class="sp"></div><input type="text" id="uq" placeholder="Rechercher…" value="'+h(S.uq||"")+'"></div><div class="tw"><table><thead><tr><th>Identifiant</th><th>Nom</th><th>Profil</th><th>Statut</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="muted">Aucun compte.</td></tr>')+'</tbody></table></div></div>'}
 function etabView(){var rk=S.er||"elem",ief=S.ei||"";var l=S.et.filter(function(x){return x.r===rk&&(!ief||x.ief===ief)}).sort(function(a,b){return a.ief.localeCompare(b.ief)||a.nom.localeCompare(b.nom,"fr")});
- var rows=l.map(function(x){var n=S.fi.filter(function(f){return f.r===x.r&&f.ief===x.ief&&f.com===x.nom}).length;return '<tr><td>'+h(x.ief)+'</td><td><b>'+h(x.nom)+'</b></td>'+(rk==="sec"?'<td><select data-ty="'+h(x.id)+'"><option value="long"'+(x.typ==="long"?" selected":"")+'>Cycle long</option><option value="court"'+(x.typ==="court"?" selected":"")+'>Cycle court</option></select></td>':'')+'<td class="n">'+n+'</td><td><button class="btn sm d" data-ed="'+h(x.id)+'">Supprimer</button></td></tr>'}).join("");
+ var rows=l.map(function(x){var n=S.fi.filter(function(f){return f.r===x.r&&f.ief===x.ief&&f.com===x.nom}).length;return '<tr><td>'+h(x.ief)+'</td><td>'+h(x.district||"")+'</td><td>'+h(x.commune||"")+'</td><td><b>'+h(x.nom)+'</b></td>'+(rk==="sec"?'<td><select data-ty="'+h(x.id)+'"><option value="long"'+(x.typ==="long"?" selected":"")+'>Cycle long</option><option value="court"'+(x.typ==="court"?" selected":"")+'>Cycle court</option></select></td>':'')+'<td class="n">'+n+'</td><td><button class="btn sm d" data-ed="'+h(x.id)+'">Supprimer</button></td></tr>'}).join("");
  return '<div class="card"><h2>Ajouter un établissement</h2><div class="fg"><div><label class="f" for="er">Rubrique</label><select id="er">'+R.filter(function(r){return r.est}).map(function(r){return '<option value="'+r.k+'"'+(r.k===rk?" selected":"")+'>'+h(r.t)+'</option>'}).join("")+'</select></div><div><label class="f" for="ei">IEF</label><select id="ei"><option value="">Toutes (liste)</option>'+IEF.map(function(i){return '<option'+(i===ief?" selected":"")+'>'+h(i)+'</option>'}).join("")+'</select></div><div><label class="f" for="en">Nom</label><input type="text" id="en" maxlength="150"></div>'+(rk==="sec"?'<div><label class="f" for="et">Type de lycée</label><select id="et"><option value="long">Cycle long (6e à la Terminale)</option><option value="court">Cycle court (2nde à la Terminale)</option></select></div>':'')+'</div><div class="row"><button class="btn p" id="eadd" type="button">Ajouter (dans l’IEF choisie)</button></div><div class="msg" id="msg" role="status"></div></div>'+
- '<div class="card"><h2>'+h(RK[rk].t)+' enregistrés ('+l.length+')</h2><div class="tw"><table><thead><tr><th>IEF</th><th>Nom</th>'+(rk==="sec"?'<th>Type</th>':'')+'<th class="n">Fiches</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="muted">Aucun établissement.</td></tr>')+'</tbody></table></div></div>'}
+ '<div class="card"><h2>'+h(RK[rk].t)+' enregistrés ('+l.length+')</h2><div class="tw"><table><thead><tr><th>IEF</th><th>District</th><th>Commune</th><th>Nom</th>'+(rk==="sec"?'<th>Type</th>':'')+'<th class="n">Fiches</th><th></th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="muted">Aucun établissement.</td></tr>')+'</tbody></table></div></div>'}
 function calView(){var rows=R.map(function(r){var c=S.cal.filter(function(x){return x.an===S.an&&x.r===r.k})[0];return '<tr><td><b>'+h(r.t)+'</b></td><td><input type="date" data-cr="'+r.k+'" value="'+h(c?c.date:"")+'"></td><td><button class="btn sm p" data-cs="'+r.k+'">Enregistrer</button></td></tr>'}).join("");
  return '<div class="card"><div class="tb"><h2 style="margin:0">Date limite de transmission</h2><div class="sp"></div>'+yearSel()+'</div><div class="tw"><table><thead><tr><th>Rubrique</th><th>Date limite</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="msg" id="msg" role="status"></div></div>'}
 function paramPage(){if(!isAdm())return '<div class="al r">Réservé à l’administrateur.</div>';S.ptab=S.ptab||"users";
- return '<h1>Paramètres</h1><p class="sub">Administration du site : comptes, établissements et calendrier. Accès complet pour l’administrateur.</p>'+paramTabs()+(S.ptab==="users"?usersView():S.ptab==="etab"?etabView():calView())}
+ return '<h1>Paramètres</h1><p class="sub">Administration du site : comptes, établissements et calendrier. Accès complet pour l’administrateur.</p>'+paramTabs()+(S.ptab==="users"?usersView():S.ptab==="etab"?etabView():S.ptab==="imp"?impView():calView())}
 async function loadUsers(){var d=await api("/api/users");S.us=d.users||[]}
 function bindParam(){if(!isAdm())return;
  var msg=function(t,e){var m=$("#msg");if(m){m.textContent=t;m.className="msg "+(e?"e":"k")}};
@@ -197,6 +265,7 @@ function bindParam(){if(!isAdm())return;
     if(b.dataset.u==="act"){await api("/api/users/"+u.id,{method:"PATCH",body:{actif:!u.actif}})}
     if(b.dataset.u==="del"){if(!confirm("Supprimer définitivement le compte "+u.email+" ?"))return;await api("/api/users/"+u.id,{method:"DELETE"})}
     await loadUsers();render()}catch(x){alert(x.message)}}})}
+ if(S.ptab==="imp")bindImp();
  if(S.ptab==="etab"){
   $("#er").onchange=function(){S.er=this.value;render()};$("#ei").onchange=function(){S.ei=this.value;render()};
   $("#eadd").onclick=async function(){var rk=S.er||"elem",ief=$("#ei").value,n=$("#en").value.trim();if(!ief){msg("Choisissez une IEF dans la liste « IEF ».",1);return}if(!n){msg("Saisissez le nom.",1);return}
@@ -206,7 +275,7 @@ function bindParam(){if(!isAdm())return;
  if(S.ptab==="cal"){bindYear();document.querySelectorAll("[data-cs]").forEach(function(b){b.onclick=async function(){var r=b.dataset.cs,v=document.querySelector('[data-cr="'+r+'"]').value;if(!v){msg("Choisissez une date.",1);return}
   try{await api("/api/cal/"+S.an+"_"+r,{method:"PUT",body:{an:S.an,r:r,date:v}});await load();render();var m=$("#msg");m.textContent="Date enregistrée pour "+RK[r].t+".";m.className="msg k"}catch(e){msg(e.message,1)}}})}}
 
-function nav(){var cur=location.hash||"#/accueil";var l=[["#/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
+function nav(){var cur=location.hash||"#/accueil";var l=[["/accueil","Accueil"]].concat(R.map(function(r){return ["#/r/"+r.k,r.t]})).concat([["#/pilotage","Pilotage"]]).concat(isAdm()?[["#/parametres","Paramètres"]]:[]);
  $("#nav").innerHTML=l.map(function(x){return '<a href="'+x[0]+'"'+(cur===x[0]?' class="on"':'')+'>'+h(x[1])+'</a>'}).join("")}
 function yearSel(){return '<select id="an" aria-label="Année scolaire">'+YEARS.map(function(y){return '<option'+(y===S.an?' selected':'')+'>'+y+'</option>'}).join("")+'</select>'}
 function bindYear(){var e=$("#an");if(e)e.onchange=function(){S.an=e.value;S.form=null;render()}}
@@ -297,7 +366,7 @@ function render(){nav();var c=location.hash||"#/accueil",el=$("#app"),m=c.match(
  else if(m&&RK[m[1]]){var r=RK[m[1]];el.innerHTML=rub(r);bindRub(r)}
  else if(c==="#/parametres"){if(isAdm()&&!S.pinit){S.pinit=1;loadUsers().then(render)}el.innerHTML=paramPage();bindParam()}
  else if(c==="#/pilotage"){el.innerHTML=pilot();bindYear();$("#ov").onchange=function(){S.only=this.checked;render()}}
- else{el.innerHTML=home();bindYear()}}
+ else{if(!c||c==="#/accueil"||c==="#"){location.replace("/accueil");return}el.innerHTML=home();bindYear()}}
 
 (function th(){var t=localStorage.getItem("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
  function ap(t){document.documentElement.dataset.theme=t;$("#theme").textContent=t==="dark"?"☀":"☾"}

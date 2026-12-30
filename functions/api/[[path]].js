@@ -121,6 +121,27 @@ async function dipe(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
+async function etabImport(db, u, body) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  const r = body.r, items = body.items;
+  if (!C.U[r] || !Array.isArray(items) || !items.length || items.length > 500) return E(400, "Données invalides (rubrique ou lot de 1 à 500 lignes)");
+  const seen = new Map(), bad = [];
+  items.forEach((x, i) => {
+    const nom = String(x && x.nom || "").replace(/\s+/g, " ").trim(), ief = x && x.ief, typ = r === "sec" ? x.typ : null;
+    if (!nom || nom.length > 150 || !C.IEF.includes(ief) || (r === "sec" && !["long", "court"].includes(typ))) { bad.push(i + 1); return; }
+    seen.set(etId(r, ief, nom), { id: etId(r, ief, nom), ief, nom, typ, district: txt(x.district), commune: txt(x.commune) });
+  });
+  if (bad.length) return E(400, "Lignes invalides : " + bad.slice(0, 10).join(", "));
+  const ex = await db.prepare("SELECT id, deleted FROM etab WHERE r = ?").bind(r).all();
+  const had = new Map(ex.results.map(e => [e.id, e.deleted])); let created = 0, updated = 0; const t = now();
+  const st = [...seen.values()].map(x => { had.has(x.id) && !had.get(x.id) ? updated++ : created++;
+    return db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, ts = excluded.ts, deleted = 0")
+      .bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune); });
+  try { await db.batch(st); }
+  catch (e) { if (/district|commune/i.test(String(e && e.message))) return E(409, "Migration 0006 non appliquée sur la base D1 (colonnes district et commune manquantes)."); throw e; }
+  return J({ ok: 1, created, updated, ignored: items.length - seen.size });
+}
+
 export async function onRequest({ request, env }) {
   const db = env.DB; if (!db) return E(500, "Base de données non liée : le binding « DB » est manquant");
   const url = new URL(request.url), [a, b] = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean), m = request.method;
@@ -139,13 +160,14 @@ export async function onRequest({ request, env }) {
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil });
     if (a === "users") return await users(db, u, m, b, body);
     if (a === "dipe") return await dipe(db, u, m, b, body);
+    if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
       const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?`).bind(since)));
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
-        etab: e.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, ief: x.ief, nom: x.nom, typ: x.typ, ts: x.ts }),
+        etab: e.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, ief: x.ief, nom: x.nom, typ: x.typ, district: x.district || "", commune: x.commune || "", ts: x.ts }),
         cal: c.results.map(x => ({ id: x.id, an: x.an, r: x.r, date: x.date, ts: x.ts }))
       });
     }
