@@ -1,0 +1,9 @@
+name = "ia-dakar-cron"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+
+[triggers]
+crons = ["0 8 * * *"]   # tous les jours à 08 h UTC
+
+[vars]
+SITE_URL = "https://ia-dakar-pilotage.pages.dev"   # à adapter à l'adresse réelle du site

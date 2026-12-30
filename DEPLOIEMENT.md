@@ -21,3 +21,9 @@ Migration `0009_modeles_invitation_verrou.sql` : modèles de droits, invitations
 Envoi des invitations par e-mail (facultatif) : créer un compte chez Resend, vérifier le domaine d'envoi, puis ajouter la variable secrète `RESEND_API_KEY`
 dans Cloudflare Pages (Settings > Variables and secrets) et renseigner l'adresse d'expédition dans Paramètres > Sécurité et sauvegarde.
 Sans cette configuration, le lien d'activation s'affiche à l'écran et l'administrateur le transmet lui-même.
+
+Migration `0010_sessions_acces_notifs.sql` : sessions actives détaillées (appareil, IP, dernière activité), journal d'accès (connexions réussies et échouées, purgé après 90 jours) et suivi des notifications envoyées. À appliquer avec `npm run db:distante`.
+
+Notifications automatiques : définir la variable secrète `CRON_SECRET` dans Cloudflare Pages, puis déployer le Worker du dossier `cron/`
+(`cd cron && npx wrangler deploy && npx wrangler secret put CRON_SECRET`, en adaptant `SITE_URL` dans `cron/wrangler.toml`).
+Les e-mails nécessitent aussi `RESEND_API_KEY` (voir plus haut). Paramètres > Notifications permet de prévisualiser et de lancer l'envoi à la main.

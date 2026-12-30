@@ -23,10 +23,10 @@ const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m ||
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i || (hasDr(u, "w:" + r) && inScope(u, i));                             // saisit
 const planif = u => ["admin", "ia", "pl"].includes(u.profil) || hasDr(u, "cal");
-const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "" };
+const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "", notif_on: 1, relance_jours: "7,3,1", notif_admin: 1, notif_derniere: "" };
 const mailRe = d => new RegExp("^[a-z0-9]+([._-][a-z0-9]+)*@" + String(d).replace(/\./g, "\\.") + "$");
 async function getSet(db) { const o = { ...DEF }; try { const { results } = await db.prepare("SELECT k, v FROM settings").all(); for (const r of results) if (r.k in DEF) o[r.k] = typeof DEF[r.k] === "number" ? +r.v : r.v; } catch (e) { /* migration 0008 non appliquée : valeurs par défaut */ } return o; }
-const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
+const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, notif_on: v => +v === 0 || +v === 1, notif_admin: v => +v === 0 || +v === 1, relance_jours: v => /^\d{1,2}(,\d{1,2}){0,5}$/.test(String(v).replace(/\s/g, "")), mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
 const parseDr = v => { try { const a = JSON.parse(v || "[]"); return okDroits(a) ? a : []; } catch (e) { return []; } };
 const tempPw = () => { const al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; for (;;) { const p = [...crypto.getRandomValues(new Uint8Array(12))].map(x => al[x % al.length]).join(""); if (/\d/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)) return p; } };
 const nameOf = em => { const l = em.split("@")[0], [p, ...n] = l.split(/[._]/); const cap = w => w.split("-").map(x => x.charAt(0).toUpperCase() + x.slice(1)).join("-"); return n.length ? { prenom: cap(p), nom: n.map(cap).join(" ") } : { prenom: "", nom: cap(p) }; };
@@ -37,6 +37,7 @@ const idOf = (r, an, i, c) => C.U[r] ? [r, an, C.IEF.indexOf(i), C.hs(c)].join("
 const etId = (r, i, n) => [r, C.IEF.indexOf(i), C.hs(n)].join("_");
 const cookie = (v, age, url) => `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}` + (url.protocol === "https:" ? "; Secure" : "");
 
+let NEW10;   // migration 0010 (sessions détaillées, journal d'accès, notifications) : inconnu / oui / non
 async function session(db, request) {
   // Accepte le cookie du login actuel (ief_session, exp en secondes) et l'ancien (sid, exp en ms).
   const ck = (request.headers.get("Cookie") || "").split(";").map(s => s.trim());
@@ -52,6 +53,7 @@ async function session(db, request) {
   }
   if (lvl < 0) lvl = 0;
   if (lvl !== LVL) { LVL = lvl; LVLT = Date.now(); }
+  if (u && NEW10 !== false) { try { await db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND (last_seen IS NULL OR last_seen < ?)").bind(now(), th, now() - 300000).run(); NEW10 = true; } catch (e) { if (/last_seen/i.test(String(e && e.message))) NEW10 = false; } }
   return u ? { ...u, th, dr: [...new Set([...parseDr(u.droits), ...parseDr(u.mdroits)])], mc: !!u.must_change } : null;
 }
 async function login(db, request, body, url) {
@@ -276,6 +278,115 @@ async function backup(db, u, url) {
   return new Response(JSON.stringify({ application: "IA Dakar — pilotage", version: VERSION, date: d.toISOString(), mots_de_passe_inclus: withHash, comptes: counts, tables }), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Content-Disposition": "attachment; filename=\"sauvegarde-ia-dakar-" + stamp + ".json\"" } });
 }
 
+// ---- Sessions actives et journal d'accès (migration 0010)
+const MIG10 = "Migration 0010 non appliquée sur la base D1 (sessions détaillées, journal d'accès, notifications).";
+const expMs = e => e < 1e11 ? e * 1000 : e;
+async function sessionsApi(db, u, m, b, url) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  if (!b && m === "GET") {
+    let rows, mig = true;
+    try { rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, s.created, s.last_seen, s.ip, s.ua, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.exp > ? ORDER BY COALESCE(s.last_seen, s.created, 0) DESC").bind(Math.floor(now() / 1000)).all()).results; }
+    catch (e) { if (!/created|last_seen|ip|ua/i.test(String(e && e.message))) throw e; mig = false; rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.exp > ? ORDER BY s.exp DESC").bind(Math.floor(now() / 1000)).all()).results; }
+    return J({ migration10: mig, items: rows.map(x => ({ id: x.id, uid: x.uid, email: x.email, nom: ((x.prenom || "") + " " + (x.nom || "")).trim(), profil: x.profil, created: x.created || null, lastSeen: x.last_seen || x.created || null, ip: x.ip || "", ua: x.ua || "", exp: expMs(x.exp), current: x.token_hash === u.th })) });
+  }
+  if (m !== "DELETE") return E(405, "Méthode non autorisée");
+  if (b) {
+    const id = +b; if (!Number.isInteger(id)) return E(400, "Identifiant invalide");
+    const r = await db.prepare("SELECT s.token_hash, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.rowid = ?").bind(id).first(); if (!r) return J({ ok: 1 });
+    if (r.token_hash === u.th) return E(403, "Pour fermer votre propre session, utilisez « Déconnexion »");
+    await db.prepare("DELETE FROM sessions WHERE rowid = ?").bind(id).run(); await audit(db, u.email, "Session fermée à distance", r.email, ""); return J({ ok: 1 });
+  }
+  const uid = +url.searchParams.get("user") || 0;
+  if (uid) { const r = await db.prepare("SELECT email FROM users WHERE id = ?").bind(uid).first(); await db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?").bind(uid, u.th).run(); await audit(db, u.email, "Sessions fermées à distance", r ? r.email : String(uid), "toutes les sessions de l'utilisateur"); return J({ ok: 1 }); }
+  if (url.searchParams.get("tous") === "1") { await db.prepare("DELETE FROM sessions WHERE token_hash <> ?").bind(u.th).run(); await audit(db, u.email, "Sessions fermées à distance", "tous les utilisateurs", "toutes sauf la session de l'administrateur"); return J({ ok: 1 }); }
+  return E(400, "Précisez une session, un utilisateur ou tous=1");
+}
+async function accesApi(db, u) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  try {
+    const { results } = await db.prepare("SELECT id, ts, email, ok, motif, ip, ua FROM acces ORDER BY id DESC LIMIT 500").all(), t = now() - 864e5;
+    const st = (await db.prepare("SELECT SUM(CASE WHEN ok = 1 THEN 1 ELSE 0 END) AS ok24, SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS ko24 FROM acces WHERE ts > ?").bind(t).first()) || {};
+    return J({ items: results.map(x => ({ ...x, ok: !!x.ok })), ok24: st.ok24 || 0, ko24: st.ko24 || 0 });
+  } catch (e) { if (/acces/i.test(String(e && e.message))) return J({ items: [], ok24: 0, ko24: 0, migration10: false }); throw e; }
+}
+
+// ---- Passage d'année scolaire
+const shiftDate = d => { const y = +d.slice(0, 4) + 1, r = d.slice(4); return y + (r === "-02-29" ? "-02-28" : r); };
+async function anneeOuvrir(db, u, body) {
+  if (!adm(u)) return E(403, "Réservé à l'administrateur");
+  const de = String(body.de || ""), vers = String(body.vers || ""), mde = /^(\d{4})-(\d{4})$/.exec(de), mv = /^(\d{4})-(\d{4})$/.exec(vers);
+  if (!mde || !mv || +mde[2] !== +mde[1] + 1 || +mv[2] !== +mv[1] + 1 || +mv[1] !== +mde[1] + 1) return E(400, "Années invalides : la nouvelle année doit suivre l'année source (ex. 2026-2027 puis 2027-2028)");
+  let copies = 0, ignores = 0;
+  if (body.copier !== false) {
+    const { results } = await db.prepare("SELECT r, date FROM cal WHERE an = ?").bind(de).all();
+    for (const c of results) {
+      if (!C.F[c.r] || !/^\d{4}-\d{2}-\d{2}$/.test(c.date)) continue;
+      const id = vers + "_" + c.r, ex = await db.prepare("SELECT id FROM cal WHERE id = ?").bind(id).first();
+      if (ex && body.ecraser !== true) { ignores++; continue; }
+      await db.prepare("INSERT INTO cal(id, an, r, date, ts) VALUES(?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, ts = excluded.ts").bind(id, vers, c.r, shiftDate(c.date), now()).run(); copies++;
+    }
+  }
+  if (body.defaut !== false) {
+    try { await db.prepare("INSERT INTO settings(k, v) VALUES('annee_defaut', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(vers).run(); }
+    catch (e) { if (/settings/i.test(String(e && e.message))) return E(409, "Migration 0008 non appliquée sur la base D1 (table des paramètres manquante)."); throw e; }
+  }
+  await audit(db, u.email, "Ouverture de l'année scolaire", vers, "depuis " + de + " · " + copies + " date(s) copiée(s), " + ignores + " conservée(s)" + (body.defaut !== false ? " · année par défaut" : ""));
+  return J({ ok: 1, copies, ignores, defaut: body.defaut !== false });
+}
+
+// ---- Notifications automatiques (relances avant date limite, alerte comptes à valider)
+const NOTIF_TXT = { relance: "Relance" };
+const jd = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
+async function notifPlan(db, SET) {
+  const jours = String(SET.relance_jours).split(",").map(x => +x).filter(n => Number.isInteger(n) && n >= 0 && n <= 60), dt = new Date(), t0 = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+  let usersAll = []; try { usersAll = (await db.prepare("SELECT id, email, prenom, nom, profil, etat FROM users WHERE actif = 1").all()).results; } catch (e) { usersAll = (await db.prepare("SELECT id, email, prenom, nom, profil FROM users WHERE actif = 1").all()).results; }
+  const sent = new Set(); try { (await db.prepare("SELECT cle FROM notifs").all()).results.forEach(x => sent.add(x.cle)); } catch (e) { /* migration 0010 */ }
+  const relances = [], cal = (await db.prepare("SELECT an, r, date FROM cal").all()).results;
+  if (SET.notif_on === 1) for (const c of cal) {
+    if (!C.F[c.r] || !/^\d{4}-\d{2}-\d{2}$/.test(c.date)) continue;
+    const j = Math.round((Date.parse(c.date + "T00:00:00Z") - t0) / 864e5); if (!jours.includes(j)) continue;
+    for (const ief of C.IEF) {
+      let att, fait;
+      if (c.r === "dipe") { att = 1; fait = (await db.prepare("SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ? AND ief = ?").bind(c.an, ief).first()).n; }
+      else {
+        att = C.U[c.r] ? (await db.prepare("SELECT COUNT(*) AS n FROM etab WHERE r = ? AND ief = ? AND deleted = 0").bind(c.r, ief).first()).n : C.GEO[ief].length;
+        fait = (await db.prepare("SELECT COUNT(*) AS n FROM fiches WHERE r = ? AND an = ? AND ief = ? AND deleted = 0").bind(c.r, c.an, ief).first()).n;
+      }
+      const manq = att - fait, cle = ["relance", c.an, c.r, ief, j].join("|"); if (att <= 0 || manq <= 0 || sent.has(cle)) continue;
+      const dest = usersAll.filter(x => (x.etat || "actif") === "actif" && (x.profil === "a:" + ief || x.profil === "i:" + ief || x.profil === "b:" + c.r)).map(x => ({ email: x.email, prenom: x.prenom }));
+      relances.push({ cle, an: c.an, r: c.r, ief, jours: j, date: c.date, manquants: manq, attendus: att, dest });
+    }
+  }
+  let alertes = []; const admins = usersAll.filter(x => x.profil === "admin").map(x => ({ email: x.email, prenom: x.prenom }));
+  if (SET.notif_admin === 1) { try { alertes = (await db.prepare("SELECT id, email, prenom, nom FROM users WHERE etat = 'attente'").all()).results.filter(x => !sent.has("attente|" + x.id)).map(x => ({ cle: "attente|" + x.id, id: x.id, email: x.email, nom: ((x.prenom || "") + " " + (x.nom || "")).trim() })); } catch (e) { /* migration 0009 */ } }
+  return { relances, alertes, admins };
+}
+async function notifRun(db, env, SET, url, dry) {
+  const plan = await notifPlan(db, SET), res = { dry, relances: plan.relances.length, alertes: plan.alertes.length, envoyes: 0, echecs: 0, non_configure: false, sans_destinataire: plan.relances.filter(x => !x.dest.length).length, plan: undefined };
+  if (dry) { res.plan = { relances: plan.relances.map(({ cle, ...x }) => x), alertes: plan.alertes.map(({ cle, ...x }) => x), admins: plan.admins.map(x => x.email) }; res.mail_ok = !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)); return res; }
+  const ia = SET.nom_ia, lien = url.origin + "/tableau-de-bord", ok = new Set(), par = new Map();
+  for (const it of plan.relances) for (const d of it.dest) { if (!par.has(d.email)) par.set(d.email, { prenom: d.prenom, items: [] }); par.get(d.email).items.push(it); }
+  for (const [email, v] of par) {
+    const lignes = v.items.map(it => "• " + (RUBN[it.r] || it.r) + " — IEF " + it.ief + " : " + it.manquants + " sur " + it.attendus + " non transmis · date limite " + jd(it.date) + (it.jours === 0 ? " (aujourd'hui)" : " (dans " + it.jours + " jour" + (it.jours > 1 ? "s" : "") + ")"));
+    const texte = "Bonjour" + (v.prenom ? " " + v.prenom : "") + ",\n\nRappel : des données restent à transmettre avant la date limite.\n\n" + lignes.join("\n") + "\n\nAccéder à la plateforme : " + lien + "\n\n" + ia;
+    const html = "<p>Bonjour" + (v.prenom ? " " + v.prenom : "") + ",</p><p>Rappel : des données restent à transmettre avant la date limite.</p><ul>" + lignes.map(l => "<li>" + l.slice(2).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</li>").join("") + "</ul><p><a href=\"" + lien + "\">Accéder à la plateforme</a></p><p style=\"color:#64748B\">" + ia + "</p>";
+    const r = await sendMail(env, SET, email, "Relance : transmission des données avant la date limite", texte, html);
+    if (r.ok) { res.envoyes++; v.items.forEach(it => ok.add(it.cle)); } else if (r.raison === "non_configure") res.non_configure = true; else res.echecs++;
+  }
+  if (plan.alertes.length && plan.admins.length) {
+    const lignes = plan.alertes.map(a => "• " + (a.nom || a.email) + " (" + a.email + ")"), texte = "Bonjour,\n\n" + plan.alertes.length + " compte" + (plan.alertes.length > 1 ? "s sont" : " est") + " en attente de validation :\n\n" + lignes.join("\n") + "\n\nValidez-" + (plan.alertes.length > 1 ? "les" : "le") + " dans Paramètres › Utilisateurs : " + lien + "#/parametres\n\n" + ia;
+    const html = "<p>Bonjour,</p><p>" + plan.alertes.length + " compte" + (plan.alertes.length > 1 ? "s sont" : " est") + " en attente de validation :</p><ul>" + lignes.map(l => "<li>" + l.slice(2).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</li>").join("") + "</ul><p><a href=\"" + lien + "#/parametres\">Ouvrir Paramètres › Utilisateurs</a></p><p style=\"color:#64748B\">" + ia + "</p>";
+    let any = false;
+    for (const a of plan.admins) { const r = await sendMail(env, SET, a.email, "Compte" + (plan.alertes.length > 1 ? "s" : "") + " à valider — " + ia, texte, html); if (r.ok) { res.envoyes++; any = true; } else if (r.raison === "non_configure") res.non_configure = true; else res.echecs++; }
+    if (any) plan.alertes.forEach(a => ok.add(a.cle));
+  } else if (plan.alertes.length && !plan.admins.length) res.sans_destinataire++;
+  for (const cle of ok) { try { await db.prepare("INSERT OR IGNORE INTO notifs(cle, ts, cible) VALUES(?, ?, ?)").bind(cle, now(), cle.split("|").slice(1).join(" · ")).run(); } catch (e) { /* migration 0010 */ } }
+  try { await db.prepare("INSERT INTO settings(k, v) VALUES('notif_derniere', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify({ ts: now(), envoyes: res.envoyes, echecs: res.echecs, relances: res.relances, alertes: res.alertes, non_configure: res.non_configure })).run(); } catch (e) { /* migration 0008 */ }
+  await audit(db, "système", "Notifications automatiques", "", res.envoyes + " e-mail(s) envoyé(s) · " + res.relances + " relance(s) · " + res.alertes + " alerte(s)" + (res.non_configure ? " · envoi non configuré" : "") + (res.echecs ? " · " + res.echecs + " échec(s)" : ""));
+  return res;
+}
+const RUBN = { dipe: "Synthèse DIPE", elem: "Élémentaire", cf: "Moyen", sec: "Moyen Secondaire", daara: "Daara / EBJA" };
+
 async function changePassword(db, u, body) {
   const cur = String(body.current || ""), nx = String(body.next || "");
   const SET = await getSet(db);
@@ -358,6 +469,7 @@ async function diagnostic(db, u) {
   const checks = [T("users", "0001"), T("sessions", "0001"), T("fiches", "0001"), T("etab", "0001"), T("cal", "0001"), T("custom_profiles", "0003"), T("dipe_syntheses", "0004"),
     { ok: cu.has("droits") && cu.has("must_change") && cu.has("last_login") && names.has("audit") && names.has("settings"), label: "Droits par utilisateur, journal d'activité et paramètres (users, audit, settings)", fix: "Appliquer la migration 0008 : npm run db:distante" },
     { ok: cu.has("modele_id") && cu.has("etat") && cu.has("echecs") && cu.has("verrou_jusqua") && cu.has("invite_hash") && names.has("modeles"), label: "Invitations, modèles de droits et verrouillage des comptes (users, modeles)", fix: "Appliquer la migration 0009 : npm run db:distante" },
+    { ok: names.has("acces") && names.has("notifs") && (await cols("sessions")).has("last_seen"), label: "Sessions détaillées, journal d'accès et notifications (sessions, acces, notifs)", fix: "Appliquer la migration 0010 : npm run db:distante" },
     { ok: cu.has("prenom") && cu.has("telephone"), label: "Colonnes prénom / nom / téléphone (users)", fix: "Appliquer la migration 0002_user_details : npm run db:distante" },
     { ok: ce.has("typ"), label: "Colonne type de lycée (etab)", fix: "Appliquer la migration 0002_type_lycee : npm run db:distante" },
     { ok: ce.has("district") && ce.has("commune"), label: "Colonnes district / commune (etab) — import Excel", fix: "Appliquer la migration 0006 : npm run db:distante" },
@@ -450,11 +562,17 @@ export async function onRequest({ request, env }) {
     }
     if (a === "invitation" && m === "GET") return await invitationGet(db, url);
     if (a === "invitation" && m === "POST") return await invitationPost(db, body);
+    if (a === "cron" && (m === "POST" || m === "GET")) {
+      const k = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "") || request.headers.get("X-Cron-Key") || "";
+      if (!env.CRON_SECRET || k.length !== String(env.CRON_SECRET).length || (await sha256(k)) !== (await sha256(String(env.CRON_SECRET)))) return E(401, "Clé de planification invalide");
+      const SET = await getSet(db); if (SET.notif_on !== 1 && SET.notif_admin !== 1) return J({ ok: 1, desactive: true });
+      return J(await notifRun(db, env, SET, url, false));
+    }
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc });
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u, url);
-    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)) } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
+    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)), cron_ok: !!env.CRON_SECRET } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
     if (a === "settings" && m === "PUT") {
       if (!adm(u)) return E(403, "Réservé à l'administrateur");
       const ent = Object.entries(body || {}).filter(([k]) => k in SETCHK); if (!ent.length) return E(400, "Aucun paramètre valide");
@@ -463,6 +581,13 @@ export async function onRequest({ request, env }) {
       catch (e) { if (/settings/i.test(String(e && e.message))) return E(409, "Migration 0008 non appliquée sur la base D1 (table des paramètres manquante)."); throw e; }
       await audit(db, u.email, "Modification des paramètres", "", ent.map(([k, v]) => k + " = " + v).join(" · "));
       return J({ ok: 1, ...(await getSet(db)) });
+    }
+    if (a === "sessions") return await sessionsApi(db, u, m, b, url);
+    if (a === "acces" && m === "GET") return await accesApi(db, u);
+    if (a === "annee" && b === "ouvrir" && m === "POST") return await anneeOuvrir(db, u, body);
+    if (a === "notifications" && m === "POST" && (b === "apercu" || b === "executer")) {
+      if (!adm(u)) return E(403, "Réservé à l'administrateur");
+      const SET = await getSet(db); return J(await notifRun(db, env, SET, url, b === "apercu"));
     }
     if (a === "users") return await users(db, u, m, b, body, env, url);
     if (a === "modeles") return await modeles(db, u, m, b, body);

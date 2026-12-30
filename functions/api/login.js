@@ -87,7 +87,14 @@ async function verifyPassword(password, stored) {
   return false;
 }
 
-async function createSession(env, userId, ttl) {
+async function logAcces(env, email, ok, motif, ip, ua) {
+  try {
+    await env.DB.prepare("INSERT INTO acces(ts, email, ok, motif, ip, ua) VALUES(?, ?, ?, ?, ?, ?)").bind(Date.now(), String(email).slice(0, 80), ok ? 1 : 0, motif, ip, ua).run();
+    if (Math.random() < 0.02) await env.DB.prepare("DELETE FROM acces WHERE ts < ?").bind(Date.now() - 90 * 864e5).run();
+  } catch (e) { /* migration 0010 non appliquée */ }
+}
+
+async function createSession(env, userId, ttl, ip, ua) {
   const raw = new Uint8Array(32);
   crypto.getRandomValues(raw);
   const token = bytesToBase64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -99,9 +106,16 @@ async function createSession(env, userId, ttl) {
   const exp = now + ttl;
 
   await env.DB.prepare("DELETE FROM sessions WHERE exp < ?").bind(now).run();
-  await env.DB.prepare(
-    "INSERT INTO sessions (token_hash, user_id, exp) VALUES (?, ?, ?)"
-  ).bind(tokenHash, userId, exp).run();
+  try {
+    await env.DB.prepare(
+      "INSERT INTO sessions (token_hash, user_id, exp, created, last_seen, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(tokenHash, userId, exp, Date.now(), Date.now(), ip || "", ua || "").run();
+  } catch (e) {
+    // Migration 0010 non appliquée : session sans détails.
+    await env.DB.prepare(
+      "INSERT INTO sessions (token_hash, user_id, exp) VALUES (?, ?, ?)"
+    ).bind(tokenHash, userId, exp).run();
+  }
 
   return { token, exp, maxAge: ttl };
 }
@@ -118,6 +132,7 @@ function sessionCookie(token, maxAge) {
 }
 
 export async function onRequestPost({ request, env }) {
+  const ip = request.headers.get("CF-Connecting-IP") || "", ua = (request.headers.get("User-Agent") || "").slice(0, 200);
   if (!env || !env.DB) {
     return json({ error: "Binding D1 « DB » introuvable." }, 500);
   }
@@ -132,6 +147,7 @@ export async function onRequestPost({ request, env }) {
   const identifiant = String(payload.identifiant || payload.email || "").trim();
   const password = String(payload.password || "");
   const remember = Boolean(payload.remember);
+  const acc = (email, ok, motif) => logAcces(env, email, ok, motif, ip, ua);
 
   if (!identifiant || !password) {
     return json({ error: "Identifiant et mot de passe requis." }, 400);
@@ -159,10 +175,11 @@ export async function onRequestPost({ request, env }) {
       for (const r of results) cfg[r.k] = parseInt(r.v, 10);
     } catch (e) { /* migration 0008 non appliquée */ }
 
-    if (!user) return invalid();
+    if (!user) { await acc(identifiant, false, "Compte inconnu"); return invalid(); }
     const t0 = Date.now();
 
     if (Number(user.verrou_jusqua || 0) > t0) {
+      await acc(user.email, false, "Compte verrouillé");
       const mn = Math.ceil((Number(user.verrou_jusqua) - t0) / 60000);
       return json({ error: mn > 100000 ? "Compte verrouillé après plusieurs échecs de connexion. Contactez l'administrateur pour le débloquer." : "Compte temporairement verrouillé après plusieurs échecs de connexion. Réessayez dans " + mn + " minute" + (mn > 1 ? "s" : "") + " ou contactez l'administrateur." }, 423);
     }
@@ -170,6 +187,7 @@ export async function onRequestPost({ request, env }) {
     const ok = await verifyPassword(password, user.hash);
 
     if (Number(user.actif) !== 1) {
+      await acc(user.email, false, ok && user.etat === "attente" ? "En attente de validation" : "Compte désactivé ou non activé");
       if (ok && user.etat === "attente") return json({ error: "Votre compte est en attente de validation par l'administrateur." }, 403);
       return invalid();
     }
@@ -182,11 +200,13 @@ export async function onRequestPost({ request, env }) {
             const jusqua = cfg.lock_min === 0 ? 253402300799000 : t0 + cfg.lock_min * 60000;
             await env.DB.prepare("UPDATE users SET echecs = 0, verrou_jusqua = ? WHERE id = ?").bind(jusqua, user.id).run();
             try { await env.DB.prepare("INSERT INTO audit(ts, actor, action, cible, detail) VALUES(?, 'système', 'Compte verrouillé', ?, ?)").bind(t0, user.email, n + " échecs de connexion consécutifs" + (cfg.lock_min === 0 ? " · déblocage par l'administrateur" : " · " + cfg.lock_min + " min")).run(); } catch (e) { /* journal indisponible */ }
+            await acc(user.email, false, "Mot de passe incorrect — compte verrouillé");
             return json({ error: cfg.lock_min === 0 ? "Compte verrouillé après plusieurs échecs de connexion. Contactez l'administrateur pour le débloquer." : "Trop d'échecs : compte verrouillé pendant " + cfg.lock_min + " minute" + (cfg.lock_min > 1 ? "s" : "") + "." }, 423);
           }
           await env.DB.prepare("UPDATE users SET echecs = ? WHERE id = ?").bind(n, user.id).run();
         } catch (e) { /* colonnes absentes */ }
       }
+      await acc(user.email, false, "Mot de passe incorrect");
       return invalid();
     }
     if (Number(user.echecs || 0) > 0) { try { await env.DB.prepare("UPDATE users SET echecs = 0 WHERE id = ?").bind(user.id).run(); } catch (e) { /* ignoré */ } }
@@ -194,7 +214,8 @@ export async function onRequestPost({ request, env }) {
     let ttl = remember ? SESSION_TTL_LONG : SESSION_TTL;
     if (!remember && cfg.session_h >= 1 && cfg.session_h <= 24) ttl = cfg.session_h * 3600;
     if (remember && cfg.remember_j >= 1 && cfg.remember_j <= 90) ttl = cfg.remember_j * 86400;
-    const session = await createSession(env, user.id, ttl);
+    const session = await createSession(env, user.id, ttl, ip, ua);
+    await acc(user.email, true, remember ? "Connexion réussie (session longue)" : "Connexion réussie");
     try { await env.DB.prepare("UPDATE users SET last_login = ? WHERE id = ?").bind(Date.now(), user.id).run(); } catch (e) { /* migration 0008 non appliquée */ }
 
     const displayName = [user.prenom, user.nom].filter(Boolean).join(" ").trim();
