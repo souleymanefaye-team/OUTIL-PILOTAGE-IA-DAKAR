@@ -15,6 +15,8 @@ const ROUTES = {
   "/api/login": login,
   "/api/logout": logout,
   "/api/session": session,
+  // Alias : d'anciennes versions de la page appellent /api/me
+  "/api/me": session,
   "/api/indicators": indicators
 };
 
