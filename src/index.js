@@ -14,6 +14,8 @@ import * as data from "../functions/api/data.js";
 import * as ief from "../functions/api/ief.js";
 import * as etab from "../functions/api/etab.js";
 import * as dipe from "../functions/api/dipe.js";
+import * as version from "../functions/api/version.js";
+
 
 const ROUTES = {
   "/api/login": login,
