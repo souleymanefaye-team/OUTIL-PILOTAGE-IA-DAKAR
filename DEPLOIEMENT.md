@@ -41,3 +41,7 @@ Si le bandeau « Le serveur déployé ne correspond pas à l'interface » persis
 Migration `0012_etab_code.sql` : code des structures du préscolaire (DIPE). Importer > rubrique « DIPE » : colonnes CODE, IEF, ETABLISSEMENT, STATUT (public, privé ou communautaire) et TYPE (EM, CTP ou CPE).
 Cloisonnement : un agent ou un inspecteur d'IEF ne reçoit que les structures DIPE de son IEF (filtrage côté serveur). L'administrateur, l'Inspection d'Académie, les planificateurs et le chargé de bureau DIPE voient toutes les structures.
 Version 2027-01-01 : après déploiement, `/api/version` doit répondre `2027-01-01` et la liste des fonctions doit contenir `dipe-registre`.
+
+Version 2027-01-02 : menu « Recrutement CI » (Phase 1 et Phase 2). Aucune migration ni dépendance supplémentaire : les fiches sont stockées dans la table existante `fiches` (r = 'ci'). Droits : `w:ci` / `v:ci`, profil « Chargé de bureau — Recrutement CI » (`b:ci`). API : `/api/ci`. Après déploiement, `/api/version` doit répondre `2027-01-02` et lister `recrutement-ci`.
+
+Version 2027-01-03 : page « Bilan global » du Recrutement CI (phase 1 + phase 2, `#/ci/bilan`). Le tableau des 4 IEF n'est visible que par l'administrateur, l'Inspection d'Académie, les planificateurs et le chargé de bureau du Recrutement CI (`b:ci`, ou droit `w:ci` / `v:ci` hors IEF) ; un agent ou un inspecteur d'IEF ne reçoit que les données de son IEF (filtrage côté serveur). L'objectif planifié n'est saisi qu'en phase 1. Aucune migration.

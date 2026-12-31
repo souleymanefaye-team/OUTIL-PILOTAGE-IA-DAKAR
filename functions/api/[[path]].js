@@ -8,7 +8,7 @@ import { newSecret, totpCheck, otpauth, newRecoveryCodes, hashCode, sealSecret, 
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
 const E = (s, m) => J({ error: m }, s);
-const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph"];
+const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph", "ci"];
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
 const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const STATUTS = ["public", "prive", "communautaire"];
@@ -20,7 +20,7 @@ const scopedIef = u => { const m = /^[ia]:(.+)$/.exec(u.profil); return m ? m[1]
 const adm = u => u.profil === "admin";
 // Droits supplémentaires par utilisateur (migration 0008) : "w:<rubrique>" saisir, "v:<rubrique>" valider/supprimer, "cal" calendrier.
 // Un compte rattaché à une IEF (a: / i:) n'exerce ses droits supplémentaires que dans son IEF ; les autres, dans toute l'Académie.
-const DR_R = [...Object.keys(C.F), "qh", "ph"];
+const DR_R = [...Object.keys(C.F), "qh", "ph", "ci"];
 const DROITS = [...DR_R.flatMap(r => ["w:" + r, "v:" + r]), "cal"];
 const okDroits = d => Array.isArray(d) && d.length <= 40 && d.every(x => DROITS.includes(x));
 const hasDr = (u, c) => Array.isArray(u.dr) && u.dr.includes(c);
@@ -570,8 +570,57 @@ async function etabImport(db, u, body) {
   return J({ ok: 1, created, updated, ignored: items.length - seen.size });
 }
 
-const VERSION = "2027-01-01";
-const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre"];
+// ---- Recrutement au CI (phases 1 et 2) : une fiche par année, phase et IEF, stockée dans « fiches » (r = 'ci').
+// Comme la synthèse DIPE, le tableau des 4 IEF est visible de tous les comptes connectés ; chaque IEF saisit la sienne.
+const CI_STAT = ["pub", "np"], CI_SEXE = ["g", "f"], CI_IND = ["obj", "ins", "san", "han"];
+const CI_K = CI_IND.flatMap(i => CI_STAT.flatMap(s => CI_SEXE.map(g => i + "_" + s + "_" + g)));
+const CI_T = ["t_com", "t_dif", "t_sol", "t_sug"];
+const ciSeeAll = u => ["admin", "ia", "pl", "b:ci"].includes(u.profil) || (!scopedIef(u) && hasR(u, "ci"));
+function ciCheck(d) {
+  const e = [], N = { pub: "public", np: "non public" }, S = { g: "garçons", f: "filles" };
+  for (const s of CI_STAT) for (const g of CI_SEXE) {
+    const ins = d["ins_" + s + "_" + g] || 0;
+    if ((d["san_" + s + "_" + g] || 0) > ins) e.push("Inscrits sans acte de naissance supérieurs aux inscrits (" + N[s] + ", " + S[g] + ").");
+    if ((d["han_" + s + "_" + g] || 0) > ins) e.push("Inscrits handicapés supérieurs aux inscrits (" + N[s] + ", " + S[g] + ").");
+  }
+  return e;
+}
+async function recrutementCi(db, u, m, b, body) {
+  if (m === "GET" && !b) {
+    // Cloisonnement : le tableau des 4 IEF est réservé à l'administrateur, à l'Inspection d'Académie, aux planificateurs
+    // et au chargé de bureau du Recrutement CI ; un agent ou un inspecteur d'IEF ne reçoit que les données de son IEF.
+    const own = scopedIef(u), all = ciSeeAll(u);
+    if (!all && !own) return J({ items: [] });
+    const { results } = await (all ? db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ci' AND deleted = 0") : db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ci' AND deleted = 0 AND ief = ?").bind(own)).all();
+    return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} return { id: x.id, an: x.an, ph: x.com === "P2" ? 2 : 1, ief: x.ief, st: x.st === "valide" ? "valide" : "saisi", par: x.par, ts: x.ts, d }; }) });
+  }
+  if (!b) return E(405, "Méthode non autorisée");
+  if (m === "PUT") {
+    const { an, ief } = body, ph = +body.ph, d = body.d || {};
+    if (!/^\d{4}-\d{4}$/.test(String(an)) || ![1, 2].includes(ph) || !C.IEF.includes(ief) || b !== "ci_" + an + "_" + ph + "_" + C.IEF.indexOf(ief)) return E(400, "Données invalides");
+    const st = body.st === "valide" ? "valide" : "saisi";
+    if (!(st === "valide" ? vr(u, "ci", ief) : wr(u, "ci", ief))) return E(403, "Droits insuffisants");
+    const ex = await db.prepare("SELECT st, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (ex && !ex.deleted && ex.st === "valide" && !vr(u, "ci", ief)) return E(403, "Fiche validée : modification réservée à l'inspecteur ou au chargé de bureau");
+    const o = {};
+    // L'objectif planifié est fixé une seule fois, dans la phase 1 ; la phase 2 ne porte que les inscrits.
+    for (const k of CI_K) { if (ph === 2 && k.startsWith("obj_")) { o[k] = 0; continue; } if (!num(d[k])) return E(400, "Valeur invalide : " + k); o[k] = d[k]; }
+    for (const k of CI_T) { const v = d[k] == null ? "" : String(d[k]); if (v.length > 3000) return E(400, "Texte trop long : " + k); o[k] = v.trim(); }
+    const err = ciCheck(o); if (err.length) return E(400, err[0]);
+    await db.prepare("INSERT INTO fiches(id, r, an, ief, com, st, data, par, ts, deleted) VALUES(?, 'ci', ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET st = excluded.st, data = excluded.data, par = excluded.par, ts = excluded.ts, deleted = 0")
+      .bind(b, an, ief, "P" + ph, st, JSON.stringify(o), u.email, now()).run();
+    return J({ ok: 1 });
+  }
+  if (m === "DELETE") {
+    const x = await db.prepare("SELECT ief, r, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (!x || x.deleted || x.r !== "ci") return J({ ok: 1 }); if (!vr(u, "ci", x.ief)) return E(403, "Droits insuffisants");
+    await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
+  }
+  return E(405, "Méthode non autorisée");
+}
+
+const VERSION = "2027-01-03";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -714,12 +763,13 @@ export async function onRequest({ request, env }) {
     if (a === "restaurer" && m === "POST") return await restaurerApi(db, u, body);
     if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "quantum") return await quantum(db, u, m, b, body);
+    if (a === "ci") return await recrutementCi(db, u, m, b, body);
     if (a === "phares") return await phares(db, u, m, b, body);
     if (a === "diagnostic" && m === "GET") return await diagnostic(db, u);
     if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
-      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh')" : ""}`).bind(since)));
+      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh', 'ci')" : ""}`).bind(since)));
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
