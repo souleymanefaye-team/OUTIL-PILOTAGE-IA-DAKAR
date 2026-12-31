@@ -12,6 +12,11 @@ const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph"];
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
 const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const STATUTS = ["public", "prive", "communautaire"];
+const MIG12 = "Migration 0012 non appliquée sur la base D1 (colonne code des établissements).";
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,29}$/;
+const etIdD = (ief, code) => ["dipe", C.IEF.indexOf(ief), C.hs(String(code).toUpperCase())].join("_");
+// Cloisonnement : un agent ou un inspecteur d'IEF (a: / i:) ne reçoit que les structures DIPE de son IEF.
+const scopedIef = u => { const m = /^[ia]:(.+)$/.exec(u.profil); return m ? m[1] : null; };
 const adm = u => u.profil === "admin";
 // Droits supplémentaires par utilisateur (migration 0008) : "w:<rubrique>" saisir, "v:<rubrique>" valider/supprimer, "cal" calendrier.
 // Un compte rattaché à une IEF (a: / i:) n'exerce ses droits supplémentaires que dans son IEF ; les autres, dans toute l'Académie.
@@ -19,6 +24,9 @@ const DR_R = [...Object.keys(C.F), "qh", "ph"];
 const DROITS = [...DR_R.flatMap(r => ["w:" + r, "v:" + r]), "cal"];
 const okDroits = d => Array.isArray(d) && d.length <= 40 && d.every(x => DROITS.includes(x));
 const hasDr = (u, c) => Array.isArray(u.dr) && u.dr.includes(c);
+const seeAllDipe = u => ["admin", "ia", "pl", "b:dipe"].includes(u.profil) || (!scopedIef(u) && hasR(u, "dipe"));
+const canSeeEtab = (u, r, ief) => r !== "dipe" || seeAllDipe(u) || scopedIef(u) === ief;
+const canSeeEtabId = (u, id) => { const m = /^dipe_(\d+)_/.exec(String(id)); return !m || seeAllDipe(u) || C.IEF[+m[1]] === scopedIef(u); };
 const hasR = (u, r) => hasDr(u, "w:" + r) || hasDr(u, "v:" + r);
 const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m || m[1] === i; };
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
@@ -526,30 +534,44 @@ async function dipe(db, u, m, b, body) {
 
 async function etabImport(db, u, body) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
-  const r = body.r, items = body.items;
-  if (!C.U[r] || !Array.isArray(items) || !items.length || items.length > 500) return E(400, "Données invalides (rubrique ou lot de 1 à 500 lignes)");
-  const seen = new Map(), bad = [];
+  const r = body.r, items = body.items, dipe = r === "dipe";
+  if (!C.REG.includes(r) || !Array.isArray(items) || !items.length || items.length > 500) return E(400, "Données invalides (rubrique ou lot de 1 à 500 lignes)");
+  const seen = new Map(), bad = [], codes = new Map();
   items.forEach((x, i) => {
-    const nom = String(x && x.nom || "").replace(/\s+/g, " ").trim(), ief = x && x.ief, typ = r === "sec" ? x.typ : null, statut = x && x.statut ? x.statut : null;
+    const nom = String(x && x.nom || "").replace(/\s+/g, " ").trim(), ief = x && x.ief, typ = r === "sec" || dipe ? x.typ : null, statut = x && x.statut ? x.statut : null;
     if (!nom || nom.length > 150 || !C.IEF.includes(ief) || (r === "sec" && !["long", "court"].includes(typ)) || (statut && !STATUTS.includes(statut))) { bad.push(i + 1); return; }
+    if (dipe) {
+      const code = String(x.code || "").trim().toUpperCase(), id = CODE_RE.test(code) ? etIdD(ief, code) : null;
+      if (!id || !C.DT.includes(typ) || !statut || (codes.has(code) && codes.get(code) !== id)) { bad.push(i + 1); return; }
+      codes.set(code, id); seen.set(id, { id, ief, nom, typ, statut, code, district: "", commune: "" }); return;
+    }
     seen.set(etId(r, ief, nom), { id: etId(r, ief, nom), ief, nom, typ, statut, district: txt(x.district), commune: txt(x.commune) });
   });
   if (bad.length) return E(400, "Lignes invalides : " + bad.slice(0, 10).join(", "));
+  if (dipe) {
+    try {
+      const { results } = await db.prepare("SELECT id, code FROM etab WHERE r = 'dipe' AND deleted = 0 AND code IS NOT NULL").all(), pris = new Map(results.map(e => [e.code, e.id]));
+      const cf = [...codes].filter(([c, id]) => pris.has(c) && pris.get(c) !== id).map(([c]) => c);
+      if (cf.length) return E(409, "Codes déjà attribués à une structure d'une autre IEF : " + cf.slice(0, 10).join(", "));
+    } catch (e) { if (/code/i.test(String(e && e.message))) return E(409, MIG12); throw e; }
+  }
   const ex = await db.prepare("SELECT id, deleted FROM etab WHERE r = ?").bind(r).all();
   const had = new Map(ex.results.map(e => [e.id, e.deleted])); let created = 0, updated = 0; const t = now();
   // Le statut n'est écrit que s'il est fourni : l'import sans statut reste possible tant que la migration 0007 n'est pas appliquée.
   const withSt = [...seen.values()].some(x => x.statut);
   const st = [...seen.values()].map(x => { had.has(x.id) && !had.get(x.id) ? updated++ : created++;
+    if (dipe) return db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune, statut, code) VALUES(?, ?, ?, ?, ?, ?, 0, '', '', ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.statut, x.code);
     return withSt
       ? db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune, statut) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, statut = COALESCE(excluded.statut, etab.statut), ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune, x.statut)
       : db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune); });
   try { await db.batch(st); }
-  catch (e) { const m = String(e && e.message); if (/statut/i.test(m)) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); if (/district|commune/i.test(m)) return E(409, "Migration 0006 non appliquée sur la base D1 (colonnes district et commune manquantes)."); throw e; }
+  catch (e) { const m = String(e && e.message); if (dipe && /code/i.test(m)) return E(409, MIG12); if (/statut/i.test(m)) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); if (/district|commune/i.test(m)) return E(409, "Migration 0006 non appliquée sur la base D1 (colonnes district et commune manquantes)."); throw e; }
+  if (dipe) await audit(db, u.email, "Import des structures DIPE", "", created + " créée(s), " + updated + " mise(s) à jour");
   return J({ ok: 1, created, updated, ignored: items.length - seen.size });
 }
 
-const VERSION = "2026-12-31";
-const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification"];
+const VERSION = "2027-01-01";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -564,6 +586,7 @@ async function diagnostic(db, u) {
     { ok: cu.has("prenom") && cu.has("telephone"), label: "Colonnes prénom / nom / téléphone (users)", fix: "Appliquer la migration 0002_user_details : npm run db:distante" },
     { ok: ce.has("typ"), label: "Colonne type de lycée (etab)", fix: "Appliquer la migration 0002_type_lycee : npm run db:distante" },
     { ok: ce.has("district") && ce.has("commune"), label: "Colonnes district / commune (etab) — import Excel", fix: "Appliquer la migration 0006 : npm run db:distante" },
+    { ok: ce.has("code"), label: "Code des établissements DIPE (etab)", fix: "Appliquer la migration 0012 : npm run db:distante" },
     { ok: ce.has("statut"), label: "Colonne statut d'établissement (etab)", fix: "Appliquer la migration 0007 : npm run db:distante" }];
   const n = async t => names.has(t) ? ((await db.prepare("SELECT COUNT(*) AS n FROM " + t).first()) || {}).n || 0 : 0;
   return J({ version: VERSION, checks, counts: { users: await n("users"), fiches: await n("fiches"), etab: await n("etab") } });
@@ -700,7 +723,7 @@ export async function onRequest({ request, env }) {
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
-        etab: e.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, ief: x.ief, nom: x.nom, typ: x.typ, district: x.district || "", commune: x.commune || "", statut: x.statut || "", ts: x.ts }),
+        etab: e.results.filter(x => x.deleted ? canSeeEtabId(u, x.id) : canSeeEtab(u, x.r, x.ief)).map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, ief: x.ief, nom: x.nom, typ: x.typ, district: x.district || "", commune: x.commune || "", statut: x.statut || "", code: x.code || "", ts: x.ts }),
         cal: c.results.map(x => ({ id: x.id, an: x.an, r: x.r, date: x.date, ts: x.ts }))
       });
     }
@@ -712,13 +735,25 @@ export async function onRequest({ request, env }) {
     }
     if (a === "etab" && m === "PUT" && b) {
       const { r, ief, nom } = body;
-      if (!C.U[r] || !C.IEF.includes(ief) || typeof nom !== "string" || !nom.trim() || nom.length > 150) return E(400, "Données invalides");
-      if (!vr(u, r, ief)) return E(403, "Droits insuffisants"); if (etId(r, ief, nom) !== b) return E(400, "Identifiant incohérent");
-      const typ = r === "sec" ? body.typ : null; if (r === "sec" && !["long", "court"].includes(typ)) return E(400, "Type de lycée requis (cycle long ou cycle court)");
+      if (!C.REG.includes(r) || !C.IEF.includes(ief) || typeof nom !== "string" || !nom.trim() || nom.length > 150) return E(400, "Données invalides");
+      if (!vr(u, r, ief)) return E(403, "Droits insuffisants");
       const statut = body.statut || null; if (statut && !STATUTS.includes(statut)) return E(400, "Statut d'établissement invalide");
+      if (r === "dipe") {
+        const code = String(body.code || "").trim().toUpperCase();
+        if (!CODE_RE.test(code)) return E(400, "Code requis (lettres, chiffres, . _ / -, 30 caractères maximum)");
+        if (!C.DT.includes(body.typ)) return E(400, "Type requis : EM, CTP ou CPE");
+        if (!statut) return E(400, "Statut requis : public, privé ou communautaire");
+        if (etIdD(ief, code) !== b) return E(400, "Identifiant incohérent");
+        try {
+          const dup = await db.prepare("SELECT id FROM etab WHERE r = 'dipe' AND code = ? AND deleted = 0 AND id <> ?").bind(code, b).first(); if (dup) return E(409, "Ce code est déjà attribué à un autre établissement");
+          await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, code, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom.replace(/\s+/g, " ").trim(), body.typ, statut, code, now()).run();
+        } catch (e) { if (/code/i.test(String(e && e.message))) return E(409, MIG12); throw e; }
+        return J({ ok: 1 });
+      }
+      if (etId(r, ief, nom) !== b) return E(400, "Identifiant incohérent");
+      const typ = r === "sec" ? body.typ : null; if (r === "sec" && !["long", "court"].includes(typ)) return E(400, "Type de lycée requis (cycle long ou cycle court)");
       try {
         if (statut) await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, statut, now()).run();
-        else if (body.keepStatut) await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, now()).run();
         else await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, now()).run();
       } catch (e) { if (/statut/i.test(String(e && e.message))) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); throw e; }
       return J({ ok: 1 });
@@ -727,6 +762,7 @@ export async function onRequest({ request, env }) {
       const x = await db.prepare("SELECT r, ief, nom, deleted FROM etab WHERE id = ?").bind(b).first();
       if (!x || x.deleted) return J({ ok: 1 }); if (!vr(u, x.r, x.ief)) return E(403, "Droits insuffisants");
       const t = now();
+      if (x.r === "dipe") { await db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b).run(); return J({ ok: 1 }); }
       await db.batch([db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b), db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE r = ? AND ief = ? AND com = ? AND deleted = 0").bind(t, x.r, x.ief, x.nom)]);
       return J({ ok: 1 });
     }

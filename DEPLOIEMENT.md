@@ -37,3 +37,7 @@ Si elle indique « Route API inconnue » ou une erreur 404, le dossier `function
 
 Vérifier que le dépôt correspond bien au zip : `npm run verifier` (compare chaque fichier de `functions/`, `src/`, `public/` et `migrations/` à `MANIFEST.json`).
 Si le bandeau « Le serveur déployé ne correspond pas à l'interface » persiste : 1) `npm run verifier` ; 2) Cloudflare > Workers & Pages > projet > Deployments : le dernier déploiement doit être « Success » et provenir du dernier commit (onglet Functions visible) ; 3) ouvrir `/api/version` ; 4) Paramètres > Diagnostic > « Tester les routes de l'API ».
+
+Migration `0012_etab_code.sql` : code des structures du préscolaire (DIPE). Importer > rubrique « DIPE » : colonnes CODE, IEF, ETABLISSEMENT, STATUT (public, privé ou communautaire) et TYPE (EM, CTP ou CPE).
+Cloisonnement : un agent ou un inspecteur d'IEF ne reçoit que les structures DIPE de son IEF (filtrage côté serveur). L'administrateur, l'Inspection d'Académie, les planificateurs et le chargé de bureau DIPE voient toutes les structures.
+Version 2027-01-01 : après déploiement, `/api/version` doit répondre `2027-01-01` et la liste des fonctions doit contenir `dipe-registre`.
