@@ -32,12 +32,24 @@ const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m ||
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i || (hasDr(u, "w:" + r) && inScope(u, i));                             // saisit
 const planif = u => ["admin", "ia", "pl"].includes(u.profil) || hasDr(u, "cal");
-const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "", notif_on: 1, relance_jours: "7,3,1", notif_admin: 1, notif_derniere: "", mfa_obligatoire: 0 };
+const DEF = { mail_domain: C.MAIL_DOMAIN, annee_defaut: "", session_h: 8, remember_j: 30, pw_min: 10, nom_ia: "Inspection d'Académie de Dakar", lock_on: 1, lock_max: 5, lock_min: 15, invite_h: 72, mail_from: "", backup_derniere: "", notif_on: 1, relance_jours: "7,3,1", notif_admin: 1, notif_derniere: "", mfa_obligatoire: 0, nav_style: "" };
 let SETC = null;
 async function getSetC(db) { if (SETC && Date.now() - SETC.t < 30000) return SETC.v; const v = await getSet(db); SETC = { t: Date.now(), v }; return v; }
 const mailRe = d => new RegExp("^[a-z0-9]+([._-][a-z0-9]+)*@" + String(d).replace(/\./g, "\\.") + "$");
 async function getSet(db) { const o = { ...DEF }; try { const { results } = await db.prepare("SELECT k, v FROM settings").all(); for (const r of results) if (r.k in DEF) o[r.k] = typeof DEF[r.k] === "number" ? +r.v : r.v; } catch (e) { /* migration 0008 non appliquée : valeurs par défaut */ } return o; }
-const SETCHK = { mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, mfa_obligatoire: v => [0, 1, 2].includes(+v), notif_on: v => +v === 0 || +v === 1, notif_admin: v => +v === 0 || +v === 1, relance_jours: v => /^\d{1,2}(,\d{1,2}){0,5}$/.test(String(v).replace(/\s/g, "")), mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
+const NAV_ENUM = { st: ["pills", "underline", "solid", "minimal"], bg: ["white", "tint", "dark", "transparent"], sz: ["s", "m", "l"], al: ["left", "center", "between"], rd: ["sm", "md", "full"] };
+const navStyleOk = v => {
+  if (v === "") return true; if (typeof v !== "string" || v.length > 400) return false;
+  let o; try { o = JSON.parse(v); } catch (e) { return false; }
+  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
+  const ks = Object.keys(o); if (!ks.length || ks.some(k => ![...Object.keys(NAV_ENUM), "ac", "num", "ic", "stick", "th"].includes(k))) return false;
+  for (const k of Object.keys(NAV_ENUM)) if (k in o && !NAV_ENUM[k].includes(o[k])) return false;
+  if ("ac" in o && !(typeof o.ac === "string" && /^#[0-9a-fA-F]{6}$/.test(o.ac))) return false;
+  for (const k of ["num", "ic", "stick"]) if (k in o && typeof o[k] !== "boolean") return false;
+  if ("th" in o && !(typeof o.th === "string" && /^[a-z0-9-]{1,30}$/.test(o.th))) return false;
+  return true;
+};
+const SETCHK = { nav_style: navStyleOk, mail_domain: v => /^[a-z0-9]+([.-][a-z0-9]+)*\.[a-z]{2,}$/.test(v), annee_defaut: v => v === "" || /^\d{4}-\d{4}$/.test(v), session_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 24, remember_j: v => Number.isInteger(+v) && +v >= 1 && +v <= 90, pw_min: v => Number.isInteger(+v) && +v >= 8 && +v <= 32, nom_ia: v => typeof v === "string" && v.trim().length >= 3 && v.length <= 80, lock_on: v => +v === 0 || +v === 1, lock_max: v => Number.isInteger(+v) && +v >= 3 && +v <= 20, lock_min: v => Number.isInteger(+v) && +v >= 0 && +v <= 1440, invite_h: v => Number.isInteger(+v) && +v >= 1 && +v <= 720, mfa_obligatoire: v => [0, 1, 2].includes(+v), notif_on: v => +v === 0 || +v === 1, notif_admin: v => +v === 0 || +v === 1, relance_jours: v => /^\d{1,2}(,\d{1,2}){0,5}$/.test(String(v).replace(/\s/g, "")), mail_from: v => v === "" || /^[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}$/i.test(v) || /^[^<>@]{2,60}<[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>$/i.test(v) };
 const parseDr = v => { try { const a = JSON.parse(v || "[]"); return okDroits(a) ? a : []; } catch (e) { return []; } };
 const tempPw = () => { const al = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789"; for (;;) { const p = [...crypto.getRandomValues(new Uint8Array(12))].map(x => al[x % al.length]).join(""); if (/\d/.test(p) && /[a-z]/.test(p) && /[A-Z]/.test(p)) return p; } };
 const nameOf = em => { const l = em.split("@")[0], [p, ...n] = l.split(/[._]/); const cap = w => w.split("-").map(x => x.charAt(0).toUpperCase() + x.slice(1)).join("-"); return n.length ? { prenom: cap(p), nom: n.map(cap).join(" ") } : { prenom: "", nom: cap(p) }; };
@@ -731,8 +743,8 @@ async function effectifsGp(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
-const VERSION = "2027-01-05";
-const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci", "evaluations", "effectifs-gp"];
+const VERSION = "2027-01-06";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci", "evaluations", "effectifs-gp", "style-navigation-global"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -851,7 +863,7 @@ export async function onRequest({ request, env }) {
     if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet, url);
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u, url);
-    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)), cron_ok: !!env.CRON_SECRET } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min }); }
+    if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)), cron_ok: !!env.CRON_SECRET } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min, nav_style: x.nav_style }); }
     if (a === "settings" && m === "PUT") {
       if (!adm(u)) return E(403, "Réservé à l'administrateur");
       const ent = Object.entries(body || {}).filter(([k]) => k in SETCHK); if (!ent.length) return E(400, "Aucun paramètre valide");
