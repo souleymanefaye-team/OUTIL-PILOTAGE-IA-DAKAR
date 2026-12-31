@@ -10,7 +10,8 @@
     "db:distante": "wrangler d1 migrations apply ia-dakar --remote",
     "admin": "node scripts/creer-admin.mjs",
     "sauvegarde": "wrangler d1 export ia-dakar --remote --output=sauvegarde.sql",
-    "verifier": "node scripts/verifier-depot.mjs"
+    "verifier": "node scripts/verifier-depot.mjs",
+    "comptes-test": "node scripts/creer-comptes-test.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.177.0"

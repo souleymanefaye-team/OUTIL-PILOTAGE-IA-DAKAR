@@ -51,3 +51,15 @@ Version 2027-01-04 : section « Évaluations » (menu latéral) : Pré-test et P
 Version 2027-01-05 : page « Effectif et groupe pédagogique » (`#/gp`), sous « Élémentaire » dans le menu, avec le sous-titre « École publique uniquement » (pièce périodique n°4). Par IEF : liste des écoles élémentaires publiques (code administratif, langue nationale, directeur, téléphone, groupes pédagogiques et effectifs de CI à CM2), import du fichier Excel de la pièce n°4, tableau de synthèse des 4 IEF et tableau global de l'Académie. API : `/api/gp`. Droits de la rubrique Élémentaire (`b:elem`, `w:elem`, `v:elem`) ; même cloisonnement que le Recrutement CI. Aucune migration : fiches stockées dans la table `fiches` (r = 'gp').
 
 Menu latéral (interface seule, version inchangée 2027-01-05) : groupes repliables mémorisés, favoris (étoile), mode réduit (icônes), recherche avec surlignage, navigation au clavier, fil d'Ariane. Aucune modification du serveur ni de la base.
+
+Comptes de test : `npm run comptes-test -- ["MotDePasse"] [--local] [--avec-agents]` crée (ou réinitialise) test.ia@education.sn (Inspection d'Académie) et un inspecteur par IEF (test.plateau, test.granddakar, test.parcelles, test.almadies @education.sn) ; mot de passe par défaut Test#Dakar2027. Sans accès à la ligne de commande, exécuter `comptes-test.sql` dans la console D1. À supprimer ou désactiver avant la mise en service réelle.
+
+Vue d'ensemble (interface seule, version inchangée 2027-01-05) : effectifs d'élèves et d'enseignants, établissements publics / privés / communautaires, totaux par section, état de la collecte, suivi des pièces périodiques (n°1, 2, 4, 5, 7 et évaluations), PDF officiel complété. Aucune modification du serveur ni de la base.
+
+Vue d'ensemble : filtre par IEF (indicateurs, totaux par section, statuts, état de la collecte, pièces périodiques, alertes PHARES, exports PDF et Excel). Interface seule, version 2027-01-05.
+
+Vue d'ensemble : comparaison graphique entre les IEF (élèves par section, enseignants, établissements par statut, complétude et pièces périodiques), incluse dans le PDF officiel. Interface seule, version 2027-01-05.
+
+Vue d'ensemble : bascule Barres / Circulaire pour la comparaison entre IEF (choix mémorisé, repris dans le PDF). Interface seule, version 2027-01-05.
+
+Vue d'ensemble : année scolaire sélectionnable sur la page, comparaison par année, export des graphiques en PNG/SVG, tri des légendes, données brutes sous chaque graphique, masquage d'IEF, camembert classique en plus de l'anneau. Interface seule, version 2027-01-05.
