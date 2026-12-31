@@ -1,11 +1,11 @@
 {
- "version": "2027-01-04",
+ "version": "2027-01-05",
  "fichiers": {
   ".github/workflows/migrations.yml": "c275b94d128544e66aee3bcacb8d2412386525eec8c6a7d68bbcd8c4c19efae0",
   "cron/worker.js": "2407d26b8b8bcced4256abbcd689bb06e85eec1f72cd37d2ac94a89ce34418e3",
   "cron/wrangler.toml": "1f3525be479dd189dd0c0f0bfad90c3bb0c396feb747f97a8bed125252b4b855",
   "functions/accueil.js": "adce7d86e1eea185b07f7d68505a7898cf1558f91dff2c0aff39d95f0e0780b7",
-  "functions/api/[[path]].js": "755be98cb04a210439c86078afb957a89d78f73b3e92f06bc44af4812d8f979d",
+  "functions/api/[[path]].js": "73e73ffedcb336345d55e2b76556d365d99b546a4642f195ba0a03f81a67394a",
   "functions/api/indicators.js": "d7ce8ab73f3f37e2a6e91139b1a8d9070ff005d10defd02a60fa1aa88e3edd7e",
   "functions/api/login.js": "c00e38a11665388820ebacfd21f9ed5592bdd34f4e3115a359e7ba00b69dc412",
   "functions/api/logout.js": "288a4f33c726617999ccd82aa85b799d2c60e99c4e8ff493b63bf654d5fc9758",
@@ -29,7 +29,7 @@
   "public/index.html": "34e5c58b46a390cc715455f35b58a661d0853d81fddb703b0b63a871768c0dbc",
   "public/invitation.html": "d6aa3fa9a78f4134f01276e1f9968e90d07cc4054122d388170c7e55836357cb",
   "public/logo-ia-dakar.jpg": "23c616f3d48243642e5007674a0d13bd99ccc32cd4ef7188c5a3af336a2c4381",
-  "public/tableau-de-bord.html": "ff51b290d6a39956216e350aa33606e569bab8b452f031d11023bf928a6494c3",
+  "public/tableau-de-bord.html": "e6b8b8db424478f850d0cf44b006a510d682b3836c98b70da3c7fad481b50f99",
   "scripts/creer-admin.mjs": "b5f11acee6bccad6867c50f6d3c6f2b859eeb497384b37be8834044d4ef12b6f",
   "scripts/verifier-depot.mjs": "5749e71adb4714bfd61ea2265b35d1127fde05af3c82da32b12ce0b6b6aeb6c5",
   "src/config.js": "8a03837e8577f2c082dc0d416cf2d265d906aed01fd875d42253b87c6610e791",

@@ -672,8 +672,67 @@ async function evaluations(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
-const VERSION = "2027-01-04";
-const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci", "evaluations"];
+// ---- Effectifs et groupes pédagogiques des écoles élémentaires publiques (pièce périodique n°4) :
+// une fiche par année et par IEF contenant la liste des écoles (stockée dans « fiches » avec r = 'gp').
+// Droits de la rubrique Élémentaire (b:elem, w:elem, v:elem) ; même cloisonnement que le Recrutement CI.
+const GP_L = ["ci", "cp", "ce1", "ce2", "cm1", "cm2"];
+const GP_LANG = ["Wolof", "Seereer", "Pulaar", "Sooninke", "Joola", "Mandinka", "Saafi-saafi", "Balant"];
+const gpSeeAll = u => ["admin", "ia", "pl", "b:elem"].includes(u.profil) || (!scopedIef(u) && hasR(u, "elem"));
+function gpClean(rows) {
+  if (!Array.isArray(rows) || rows.length > 500) return { err: "Liste des écoles invalide (500 écoles au maximum)" };
+  const out = [], seen = new Set();
+  for (const x of rows) {
+    if (!x || typeof x !== "object") return { err: "Ligne invalide" };
+    const nom = String(x.nom || "").replace(/\s+/g, " ").trim(), cle = nom.toLowerCase();
+    if (!nom || nom.length > 150) return { err: "Nom d'école manquant ou trop long (150 caractères maximum)" };
+    if (seen.has(cle)) return { err: "École en double : " + nom };
+    seen.add(cle);
+    const code = String(x.code || "").trim(), lang = String(x.lang || "").trim(), dir = String(x.dir || "").replace(/\s+/g, " ").trim(), tel = String(x.tel || "").trim();
+    if (code.length > 30 || !/^[A-Za-z0-9._\/ -]*$/.test(code)) return { err: nom + " : code administratif invalide (30 caractères maximum)" };
+    if (lang && !GP_LANG.includes(lang)) return { err: nom + " : langue nationale inconnue" };
+    if (dir.length > 100) return { err: nom + " : nom du directeur trop long" };
+    if (tel.length > 30 || !/^[0-9+().\/ -]*$/.test(tel)) return { err: nom + " : numéro de téléphone invalide" };
+    const o = { nom, code, lang, dir, tel };
+    for (const l of GP_L) {
+      const n = x[l + "_n"] == null ? 0 : x[l + "_n"], e = x[l + "_e"] == null ? 0 : x[l + "_e"];
+      if (!num(n) || !num(e)) return { err: nom + " : valeur invalide pour " + l.toUpperCase() };
+      if (e > 0 && n < 1) return { err: nom + " : " + l.toUpperCase() + " — effectif sans groupe pédagogique" };
+      o[l + "_n"] = n; o[l + "_e"] = e;
+    }
+    out.push(o);
+  }
+  return { rows: out };
+}
+async function effectifsGp(db, u, m, b, body) {
+  if (m === "GET" && !b) {
+    const own = scopedIef(u), all = gpSeeAll(u);
+    if (!all && !own) return J({ items: [] });
+    const { results } = await (all ? db.prepare("SELECT id, an, ief, st, data, par, ts FROM fiches WHERE r = 'gp' AND deleted = 0") : db.prepare("SELECT id, an, ief, st, data, par, ts FROM fiches WHERE r = 'gp' AND deleted = 0 AND ief = ?").bind(own)).all();
+    return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} return { id: x.id, an: x.an, ief: x.ief, st: x.st === "valide" ? "valide" : "saisi", par: x.par, ts: x.ts, d }; }) });
+  }
+  if (!b) return E(405, "Méthode non autorisée");
+  if (m === "PUT") {
+    const { an, ief } = body, d = body.d || {};
+    if (!/^\d{4}-\d{4}$/.test(String(an)) || !C.IEF.includes(ief) || b !== "gp_" + an + "_" + C.IEF.indexOf(ief)) return E(400, "Données invalides");
+    const st = body.st === "valide" ? "valide" : "saisi";
+    if (!(st === "valide" ? vr(u, "elem", ief) : wr(u, "elem", ief))) return E(403, "Droits insuffisants");
+    const ex = await db.prepare("SELECT st, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (ex && !ex.deleted && ex.st === "valide" && !vr(u, "elem", ief)) return E(403, "Fiche validée : modification réservée à l'inspecteur ou au chargé de bureau");
+    const c = gpClean(d.rows); if (c.err) return E(400, c.err);
+    await db.prepare("INSERT INTO fiches(id, r, an, ief, com, st, data, par, ts, deleted) VALUES(?, 'gp', ?, ?, 'GP', ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET st = excluded.st, data = excluded.data, par = excluded.par, ts = excluded.ts, deleted = 0")
+      .bind(b, an, ief, st, JSON.stringify({ rows: c.rows }), u.email, now()).run();
+    return J({ ok: 1, ecoles: c.rows.length });
+  }
+  if (m === "DELETE") {
+    const x = await db.prepare("SELECT ief, r, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (!x || x.deleted || x.r !== "gp") return J({ ok: 1 }); if (!vr(u, "elem", x.ief)) return E(403, "Droits insuffisants");
+    await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
+  }
+  return E(405, "Méthode non autorisée");
+}
+
+const VERSION = "2027-01-05";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci", "evaluations", "effectifs-gp"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -818,12 +877,13 @@ export async function onRequest({ request, env }) {
     if (a === "quantum") return await quantum(db, u, m, b, body);
     if (a === "ci") return await recrutementCi(db, u, m, b, body);
     if (a === "ev") return await evaluations(db, u, m, b, body);
+    if (a === "gp") return await effectifsGp(db, u, m, b, body);
     if (a === "phares") return await phares(db, u, m, b, body);
     if (a === "diagnostic" && m === "GET") return await diagnostic(db, u);
     if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
-      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh', 'ci', 'ev')" : ""}`).bind(since)));
+      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh', 'ci', 'ev', 'gp')" : ""}`).bind(since)));
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
