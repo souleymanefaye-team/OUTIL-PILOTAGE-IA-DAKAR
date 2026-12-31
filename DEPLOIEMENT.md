@@ -63,3 +63,7 @@ Vue d'ensemble : comparaison graphique entre les IEF (élèves par section, ense
 Vue d'ensemble : bascule Barres / Circulaire pour la comparaison entre IEF (choix mémorisé, repris dans le PDF). Interface seule, version 2027-01-05.
 
 Vue d'ensemble : année scolaire sélectionnable sur la page, comparaison par année, export des graphiques en PNG/SVG, tri des légendes, données brutes sous chaque graphique, masquage d'IEF, camembert classique en plus de l'anneau. Interface seule, version 2027-01-05.
+
+Vue d'ensemble réorganisée en 6 sections numérotées (indicateurs, effectifs, établissements, collecte, pièces périodiques, alertes PHARES) avec navigation rapide, titres explicites pour chaque tableau et graphiques placés à côté du tableau correspondant ; PDF officiel aligné sur le même plan. Interface seule, version 2027-01-05.
+
+Barre de navigation de la Vue d'ensemble personnalisable : style (pilules, plein, souligné, discret), couleur d'accent, fond, taille, alignement, angles, numéros, icônes, barre fixe ou non ; choix mémorisés ; section active surlignée au défilement. Interface seule, version 2027-01-05.
