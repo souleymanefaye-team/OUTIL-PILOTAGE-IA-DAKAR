@@ -1,4 +1,4 @@
-const VERSION = "2026-12-31";
+const VERSION = "2027-01-01";
 export function onRequest(context) {
   const m = context.request.method;
   if (m !== "GET" && m !== "HEAD") {
