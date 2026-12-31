@@ -8,7 +8,7 @@ import { newSecret, totpCheck, otpauth, newRecoveryCodes, hashCode, sealSecret, 
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
 const E = (s, m) => J({ error: m }, s);
-const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph", "ci"];
+const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph", "ci", "ev"];
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
 const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const STATUTS = ["public", "prive", "communautaire"];
@@ -20,7 +20,7 @@ const scopedIef = u => { const m = /^[ia]:(.+)$/.exec(u.profil); return m ? m[1]
 const adm = u => u.profil === "admin";
 // Droits supplémentaires par utilisateur (migration 0008) : "w:<rubrique>" saisir, "v:<rubrique>" valider/supprimer, "cal" calendrier.
 // Un compte rattaché à une IEF (a: / i:) n'exerce ses droits supplémentaires que dans son IEF ; les autres, dans toute l'Académie.
-const DR_R = [...Object.keys(C.F), "qh", "ph", "ci"];
+const DR_R = [...Object.keys(C.F), "qh", "ph", "ci", "ev"];
 const DROITS = [...DR_R.flatMap(r => ["w:" + r, "v:" + r]), "cal"];
 const okDroits = d => Array.isArray(d) && d.length <= 40 && d.every(x => DROITS.includes(x));
 const hasDr = (u, c) => Array.isArray(u.dr) && u.dr.includes(c);
@@ -619,8 +619,61 @@ async function recrutementCi(db, u, m, b, body) {
   return E(405, "Méthode non autorisée");
 }
 
-const VERSION = "2027-01-03";
-const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci"];
+// ---- Évaluations : pré-test, post-test, 1re, 2e et 3e évaluations (une fiche par année, évaluation et IEF, dans « fiches » avec r = 'ev').
+// Même cloisonnement que le Recrutement CI : le tableau des 4 IEF est réservé à l'administrateur, à l'Inspection d'Académie,
+// aux planificateurs et au chargé de bureau des évaluations ; un agent ou un inspecteur d'IEF ne reçoit que les données de son IEF.
+const EV_L = ["ci", "cp", "ce1", "ce2", "cm1", "cm2"];
+const EV_F = ["eff_pub_c", "eff_pub_g", "eff_pub_f", "eff_np_c", "eff_np_g", "eff_np_f", "eff_ins_g", "eff_ins_f", "tst_pub_g", "tst_pub_f", "tst_np_g", "tst_np_f", "tst_ins_g", "tst_ins_f", "mai_pub_g", "mai_pub_f", "mai_np_g", "mai_np_f", "mai_ins_g", "mai_ins_f"];
+const EV_D = { pre: ["lec", "mat"], post: ["lec", "mat"], e1: ["lc", "mat", "ist"], e2: ["lc", "mat", "ist"], e3: ["lc", "mat", "ist"] };
+const EV_DN = { lec: "Lecture", mat: "Mathématiques", lc: "Langue et communication", ist: "IST" };
+const EV_T = ["t_com", "t_dif", "t_sol", "t_sug"];
+const evSeeAll = u => ["admin", "ia", "pl", "b:ev"].includes(u.profil) || (!scopedIef(u) && hasR(u, "ev"));
+function evCheck(d, ev) {
+  const e = [], SX = { g: "garçons", f: "filles" };
+  for (const dc of EV_D[ev]) for (const l of EV_L) for (const x of ["g", "f"]) {
+    const v = k => d[dc + "_" + l + "_" + k + "_" + x] || 0, w = (a, b, msg) => { if (v(a) > v(b)) e.push(EV_DN[dc] + " — " + l.toUpperCase() + " : " + msg + " (" + SX[x] + ")."); };
+    w("tst_pub", "eff_pub", "élèves testés (public) supérieurs aux effectifs"); w("tst_np", "eff_np", "élèves testés (non public) supérieurs aux effectifs");
+    w("mai_pub", "tst_pub", "élèves ayant atteint le seuil (public) supérieurs aux élèves testés"); w("mai_np", "tst_np", "élèves ayant atteint le seuil (non public) supérieurs aux élèves testés");
+    w("eff_ins", "eff_pub", "insérés/réinsérés supérieurs aux effectifs du public"); w("tst_ins", "tst_pub", "insérés/réinsérés testés supérieurs aux testés du public");
+    w("tst_ins", "eff_ins", "insérés/réinsérés testés supérieurs aux insérés/réinsérés"); w("mai_ins", "tst_ins", "insérés/réinsérés ayant atteint le seuil supérieurs aux testés"); w("mai_ins", "mai_pub", "insérés/réinsérés ayant atteint le seuil supérieurs à ceux du public");
+  }
+  return e;
+}
+async function evaluations(db, u, m, b, body) {
+  if (m === "GET" && !b) {
+    const own = scopedIef(u), all = evSeeAll(u);
+    if (!all && !own) return J({ items: [] });
+    const { results } = await (all ? db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ev' AND deleted = 0") : db.prepare("SELECT id, an, ief, com, st, data, par, ts FROM fiches WHERE r = 'ev' AND deleted = 0 AND ief = ?").bind(own)).all();
+    return J({ items: results.map(x => { let d = {}; try { d = JSON.parse(x.data); } catch (e) {} return { id: x.id, an: x.an, ev: x.com, ief: x.ief, st: x.st === "valide" ? "valide" : "saisi", par: x.par, ts: x.ts, d }; }) });
+  }
+  if (!b) return E(405, "Méthode non autorisée");
+  if (m === "PUT") {
+    const { an, ief, ev } = body, d = body.d || {};
+    if (!/^\d{4}-\d{4}$/.test(String(an)) || !EV_D[ev] || !C.IEF.includes(ief) || b !== "ev_" + an + "_" + ev + "_" + C.IEF.indexOf(ief)) return E(400, "Données invalides");
+    const st = body.st === "valide" ? "valide" : "saisi";
+    if (!(st === "valide" ? vr(u, "ev", ief) : wr(u, "ev", ief))) return E(403, "Droits insuffisants");
+    const ex = await db.prepare("SELECT st, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (ex && !ex.deleted && ex.st === "valide" && !vr(u, "ev", ief)) return E(403, "Fiche validée : modification réservée à l'inspecteur ou au chargé de bureau");
+    const o = {};
+    for (const dc of EV_D[ev]) {
+      for (const l of EV_L) for (const f of EV_F) { const k = dc + "_" + l + "_" + f, v = d[k] == null ? 0 : d[k]; if (!num(v)) return E(400, "Valeur invalide : " + k); o[k] = v; }
+      for (const t of EV_T) { const k = dc + "_" + t, v = d[k] == null ? "" : String(d[k]); if (v.length > 3000) return E(400, "Texte trop long : " + k); o[k] = v.trim(); }
+    }
+    const err = evCheck(o, ev); if (err.length) return E(400, err[0]);
+    await db.prepare("INSERT INTO fiches(id, r, an, ief, com, st, data, par, ts, deleted) VALUES(?, 'ev', ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET st = excluded.st, data = excluded.data, par = excluded.par, ts = excluded.ts, deleted = 0")
+      .bind(b, an, ief, ev, st, JSON.stringify(o), u.email, now()).run();
+    return J({ ok: 1 });
+  }
+  if (m === "DELETE") {
+    const x = await db.prepare("SELECT ief, r, deleted FROM fiches WHERE id = ?").bind(b).first();
+    if (!x || x.deleted || x.r !== "ev") return J({ ok: 1 }); if (!vr(u, "ev", x.ief)) return E(403, "Droits insuffisants");
+    await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
+  }
+  return E(405, "Méthode non autorisée");
+}
+
+const VERSION = "2027-01-04";
+const FONCTIONS = ["parametres", "droits", "modeles", "invitation", "verrouillage", "sauvegarde", "restauration", "sessions", "journal-acces", "notifications", "annee", "double-authentification", "dipe-registre", "recrutement-ci", "bilan-ci", "evaluations"];
 async function diagnostic(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const names = new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()).results.map(x => x.name));
@@ -764,12 +817,13 @@ export async function onRequest({ request, env }) {
     if (a === "dipe") return await dipe(db, u, m, b, body);
     if (a === "quantum") return await quantum(db, u, m, b, body);
     if (a === "ci") return await recrutementCi(db, u, m, b, body);
+    if (a === "ev") return await evaluations(db, u, m, b, body);
     if (a === "phares") return await phares(db, u, m, b, body);
     if (a === "diagnostic" && m === "GET") return await diagnostic(db, u);
     if (a === "etab-import" && m === "POST") return await etabImport(db, u, body);
     if (a === "data" && m === "GET") {
       const since = Math.max(0, +url.searchParams.get("since") || 0), t = now() - 5000;
-      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh', 'ci')" : ""}`).bind(since)));
+      const [f, e, c] = await db.batch(["fiches", "etab", "cal"].map(x => db.prepare(`SELECT * FROM ${x} WHERE ts > ?${x === "fiches" ? " AND r NOT IN ('ph', 'qh', 'ci', 'ev')" : ""}`).bind(since)));
       return J({
         now: t,
         ief: f.results.map(x => x.deleted ? { id: x.id, deleted: true, ts: x.ts } : { id: x.id, r: x.r, an: x.an, ief: x.ief, com: x.com, st: x.st, ts: x.ts, par: x.par, ...JSON.parse(x.data) }),
