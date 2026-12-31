@@ -1,12 +1,8 @@
-name = "outil-pilotage-ia-dakar"
-compatibility_date = "2026-12-30"
-main = "src/index.ts"        # chemin réel de votre entrée Worker
-
-[assets]
-directory = "./dist"          # dossier de sortie de votre build
-binding = "ASSETS"
+name = "ia-dakar-pilotage"
+compatibility_date = "2024-09-23"
+pages_build_output_dir = "public"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "<nom de votre base>"
+database_name = "ia-dakar"
 database_id = "536bde7a-184d-44ab-a00a-0813344fc6d7"
