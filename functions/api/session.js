@@ -1,88 +1,98 @@
 /**
- * GET /api/session
+ * /api/sessions — sessions actives (table `sessions`).
  *
- * Vérifie la session côté serveur à partir du cookie `ief_session`.
- * Permet au tableau de bord de ne pas se fier au seul localStorage.
+ * GET    /api/sessions          liste des sessions non expirées, jointes au compte
+ * DELETE /api/sessions?id=…     révoque une session (id = préfixe du token_hash)
  *
- * Réponse 200 : { authenticated: true, user: { email, role, nom, ief }, exp }
- * Réponse 401 : { authenticated: false }
+ * Admin uniquement. Le token complet n'est jamais renvoyé : seul un préfixe
+ * de son empreinte SHA-256 sert d'identifiant.
+ * Suppose la migration 0008 appliquée (created, last_seen, ip, ua).
  */
 
-const SESSION_COOKIE = "ief_session";
-
-function bytesToHex(bytes) {
-  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-function readCookie(request, name) {
-  const header = request.headers.get("Cookie") || "";
-  for (const part of header.split(";")) {
-    const [key, ...rest] = part.trim().split("=");
-    if (key === name) return rest.join("=");
-  }
-  return null;
-}
-
-function json(body, status = 200, headers = {}) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      ...headers
-    }
-  });
-}
+import { json, requireAdmin, logAudit, methodNotAllowed } from "./_lib.js";
 
 export async function onRequestGet({ request, env }) {
-  if (!env || !env.DB) {
-    return json({ authenticated: false, error: "Binding D1 « DB » introuvable." }, 500);
-  }
+  const g = await requireAdmin(env, request);
+  if (g.error) return g.error;
 
-  const token = readCookie(request, SESSION_COOKIE);
-  if (!token) return json({ authenticated: false }, 401);
+  const now = Math.floor(Date.now() / 1000);
 
   try {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-    const tokenHash = bytesToHex(new Uint8Array(digest));
-    const now = Math.floor(Date.now() / 1000);
-
-    const row = await env.DB.prepare(
-      `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif
+    const { results } = await env.DB.prepare(
+      `SELECT s.token_hash, s.user_id, s.exp, s.created, s.last_seen, s.ip, s.ua,
+              u.email, u.profil, u.prenom, u.nom, u.actif
          FROM sessions s
-         JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = ? AND s.exp > ?`
-    ).bind(tokenHash, now).first();
+         LEFT JOIN users u ON u.id = s.user_id
+        WHERE s.exp > ?
+        ORDER BY COALESCE(s.last_seen, s.created, s.exp) DESC`
+    )
+      .bind(now)
+      .all();
 
-    if (!row || Number(row.actif) !== 1) {
-      return json(
-        { authenticated: false },
-        401,
-        { "Set-Cookie": SESSION_COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" }
-      );
-    }
-
-    const displayName = [row.prenom, row.nom].filter(Boolean).join(" ").trim();
-
-    return json({
-      authenticated: true,
+    const sessions = (results || []).map((row) => ({
+      id: String(row.token_hash || "").slice(0, 12),
+      user_id: row.user_id,
+      email: row.email || "",
+      nom: [row.prenom, row.nom].filter(Boolean).join(" ").trim() || row.email || "",
+      profil: row.profil || "",
+      actif: Number(row.actif || 0) === 1,
+      created: row.created ?? null,
+      last_seen: row.last_seen ?? null,
       exp: row.exp,
-      user: {
-        email: row.email,
-        role: row.profil,
-        nom: displayName || row.email,
-        ief: row.ief || null
-      }
-    });
+      ip: row.ip || "",
+      ua: row.ua || ""
+    }));
+
+    return json({ sessions, total: sessions.length, maintenant: now });
   } catch (error) {
     return json(
-      { authenticated: false, error: "Lecture de la session impossible." },
+      {
+        error: "Impossible de charger les sessions : migration 0008 non appliquée ?",
+        detail: String((error && error.message) || error)
+      },
+      500
+    );
+  }
+}
+
+export async function onRequestDelete({ request, env }) {
+  const g = await requireAdmin(env, request);
+  if (g.error) return g.error;
+
+  const url = new URL(request.url);
+  let id = String(url.searchParams.get("id") || "").trim();
+  if (!id) {
+    try {
+      const body = await request.json();
+      id = String(body.id || "").trim();
+    } catch {
+      /* pas de corps */
+    }
+  }
+  if (id.length < 8) {
+    return json({ error: "Identifiant de session manquant ou trop court." }, 400);
+  }
+
+  try {
+    const res = await env.DB.prepare(
+      "DELETE FROM sessions WHERE token_hash LIKE ? || '%'"
+    )
+      .bind(id)
+      .run();
+    const supprimees = (res.meta && res.meta.changes) || 0;
+    await logAudit(env, request, g.user, "session.revoke", id);
+    return json({ ok: true, id, supprimees });
+  } catch (error) {
+    return json(
+      { error: "Révocation de la session impossible.", detail: String((error && error.message) || error) },
       500
     );
   }
 }
 
 export async function onRequest(context) {
-  if (context.request.method === "GET") return onRequestGet(context);
-  return json({ error: "Méthode non autorisée." }, 405);
+  const m = context.request.method;
+  if (m === "GET") return onRequestGet(context);
+  if (m === "DELETE") return onRequestDelete(context);
+  return methodNotAllowed();
 }
