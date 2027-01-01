@@ -5,7 +5,7 @@
   "cron/worker.js": "2407d26b8b8bcced4256abbcd689bb06e85eec1f72cd37d2ac94a89ce34418e3",
   "cron/wrangler.toml": "1f3525be479dd189dd0c0f0bfad90c3bb0c396feb747f97a8bed125252b4b855",
   "functions/accueil.js": "adce7d86e1eea185b07f7d68505a7898cf1558f91dff2c0aff39d95f0e0780b7",
-  "functions/api/[[path]].js": "2e67d9884d870f36fd9ebddfbb38e17468d2c492f6a888d131b17916db3a1ef2",
+  "functions/api/[[path]].js": "3badf0178d0e34b8f2e527292202d1f1833ee449f56994e6f147984e14be1fc2",
   "functions/api/indicators.js": "d7ce8ab73f3f37e2a6e91139b1a8d9070ff005d10defd02a60fa1aa88e3edd7e",
   "functions/api/login.js": "c00e38a11665388820ebacfd21f9ed5592bdd34f4e3115a359e7ba00b69dc412",
   "functions/api/logout.js": "288a4f33c726617999ccd82aa85b799d2c60e99c4e8ff493b63bf654d5fc9758",
