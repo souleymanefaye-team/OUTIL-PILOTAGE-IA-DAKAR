@@ -857,7 +857,7 @@ export async function onRequest({ request, env }) {
       return J(await notifRun(db, env, SET, url, false));
     }
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
-    const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0,
+    const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0;
     if (a === "session" && m === "GET") {
       let row = null;
       try { row = await db.prepare("SELECT prenom, nom, ief FROM users WHERE id = ?").bind(u.id).first(); } catch (e) {}
