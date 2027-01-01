@@ -1,5 +1,0 @@
-# Fichiers hérités de la structure Pages : ne pas publier comme assets statiques
-_routes.json
-_worker.js
-_redirects
-_headers

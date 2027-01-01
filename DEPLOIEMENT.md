@@ -53,3 +53,19 @@ Version 2027-01-05 : page « Effectif et groupe pédagogique » (`#/gp`), sous �
 Menu latéral (interface seule, version inchangée 2027-01-05) : groupes repliables mémorisés, favoris (étoile), mode réduit (icônes), recherche avec surlignage, navigation au clavier, fil d'Ariane. Aucune modification du serveur ni de la base.
 
 Comptes de test : `npm run comptes-test -- ["MotDePasse"] [--local] [--avec-agents]` crée (ou réinitialise) test.ia@education.sn (Inspection d'Académie) et un inspecteur par IEF (test.plateau, test.granddakar, test.parcelles, test.almadies @education.sn) ; mot de passe par défaut Test#Dakar2027. Sans accès à la ligne de commande, exécuter `comptes-test.sql` dans la console D1. À supprimer ou désactiver avant la mise en service réelle.
+
+Vue d'ensemble (interface seule, version inchangée 2027-01-05) : effectifs d'élèves et d'enseignants, établissements publics / privés / communautaires, totaux par section, état de la collecte, suivi des pièces périodiques (n°1, 2, 4, 5, 7 et évaluations), PDF officiel complété. Aucune modification du serveur ni de la base.
+
+Vue d'ensemble : filtre par IEF (indicateurs, totaux par section, statuts, état de la collecte, pièces périodiques, alertes PHARES, exports PDF et Excel). Interface seule, version 2027-01-05.
+
+Vue d'ensemble : comparaison graphique entre les IEF (élèves par section, enseignants, établissements par statut, complétude et pièces périodiques), incluse dans le PDF officiel. Interface seule, version 2027-01-05.
+
+Vue d'ensemble : bascule Barres / Circulaire pour la comparaison entre IEF (choix mémorisé, repris dans le PDF). Interface seule, version 2027-01-05.
+
+Vue d'ensemble : année scolaire sélectionnable sur la page, comparaison par année, export des graphiques en PNG/SVG, tri des légendes, données brutes sous chaque graphique, masquage d'IEF, camembert classique en plus de l'anneau. Interface seule, version 2027-01-05.
+
+Vue d'ensemble réorganisée en 6 sections numérotées (indicateurs, effectifs, établissements, collecte, pièces périodiques, alertes PHARES) avec navigation rapide, titres explicites pour chaque tableau et graphiques placés à côté du tableau correspondant ; PDF officiel aligné sur le même plan. Interface seule, version 2027-01-05.
+
+Barre de navigation de la Vue d'ensemble personnalisable : style (pilules, plein, souligné, discret), couleur d'accent, fond, taille, alignement, angles, numéros, icônes, barre fixe ou non ; choix mémorisés ; section active surlignée au défilement. Interface seule, version 2027-01-05.
+
+Version 2027-01-06 : style de la barre de navigation de la Vue d'ensemble enregistré pour tous les utilisateurs (paramètre `nav_style`, aucune migration), bouton « Personnaliser » réservé à l'administrateur, 9 thèmes prêts à l'emploi. Déployer le serveur ET l'interface : `functions/api/[[path]].js` et `public/tableau-de-bord.html`.
