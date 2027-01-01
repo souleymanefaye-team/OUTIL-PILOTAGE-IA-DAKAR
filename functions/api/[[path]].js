@@ -83,7 +83,7 @@ async function login(db, request, body, url) {
   const ip = request.headers.get("CF-Connecting-IP") || "?", t = now();
   const r = await db.prepare("SELECT n, t FROM essais WHERE ip = ?").bind(ip).first();
   if (r && t - r.t <= 9e5 && r.n >= 10) return E(429, "Trop de tentatives, réessayez dans quelques minutes.");
- const email = String(body.email || body.identifiant || "").trim().toLowerCase(), pw = String(body.password || "");
+  const email = String(body.email || "").trim().toLowerCase(), pw = String(body.password || "");
   const u = email ? await db.prepare("SELECT id, email, profil, hash, actif FROM users WHERE email = ?").bind(email).first() : null;
   const ok = u && u.actif === 1 ? await checkPw(pw, u.hash) : (await hashPw(pw), false);
   if (!ok) {

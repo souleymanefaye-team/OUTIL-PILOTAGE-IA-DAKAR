@@ -1,98 +1,92 @@
 /**
- * /api/sessions — sessions actives (table `sessions`).
- *
- * GET    /api/sessions          liste des sessions non expirées, jointes au compte
- * DELETE /api/sessions?id=…     révoque une session (id = préfixe du token_hash)
- *
- * Admin uniquement. Le token complet n'est jamais renvoyé : seul un préfixe
- * de son empreinte SHA-256 sert d'identifiant.
- * Suppose la migration 0008 appliquée (created, last_seen, ip, ua).
+ * GET /api/session — vérifie la session côté serveur via le cookie ief_session.
  */
 
-import { json, requireAdmin, logAudit, methodNotAllowed } from "./_lib.js";
+const SESSION_COOKIE = "ief_session";
 
-export async function onRequestGet({ request, env }) {
-  const g = await requireAdmin(env, request);
-  if (g.error) return g.error;
-
-  const now = Math.floor(Date.now() / 1000);
-
-  try {
-    const { results } = await env.DB.prepare(
-      `SELECT s.token_hash, s.user_id, s.exp, s.created, s.last_seen, s.ip, s.ua,
-              u.email, u.profil, u.prenom, u.nom, u.actif
-         FROM sessions s
-         LEFT JOIN users u ON u.id = s.user_id
-        WHERE s.exp > ?
-        ORDER BY COALESCE(s.last_seen, s.created, s.exp) DESC`
-    )
-      .bind(now)
-      .all();
-
-    const sessions = (results || []).map((row) => ({
-      id: String(row.token_hash || "").slice(0, 12),
-      user_id: row.user_id,
-      email: row.email || "",
-      nom: [row.prenom, row.nom].filter(Boolean).join(" ").trim() || row.email || "",
-      profil: row.profil || "",
-      actif: Number(row.actif || 0) === 1,
-      created: row.created ?? null,
-      last_seen: row.last_seen ?? null,
-      exp: row.exp,
-      ip: row.ip || "",
-      ua: row.ua || ""
-    }));
-
-    return json({ sessions, total: sessions.length, maintenant: now });
-  } catch (error) {
-    return json(
-      {
-        error: "Impossible de charger les sessions : migration 0008 non appliquée ?",
-        detail: String((error && error.message) || error)
-      },
-      500
-    );
-  }
+function bytesToHex(bytes) {
+  return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function onRequestDelete({ request, env }) {
-  const g = await requireAdmin(env, request);
-  if (g.error) return g.error;
+function readCookie(request, name) {
+  const header = request.headers.get("Cookie") || "";
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return rest.join("=");
+  }
+  return null;
+}
 
-  const url = new URL(request.url);
-  let id = String(url.searchParams.get("id") || "").trim();
-  if (!id) {
-    try {
-      const body = await request.json();
-      id = String(body.id || "").trim();
-    } catch {
-      /* pas de corps */
+function json(body, status = 200, headers = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...headers
     }
+  });
+}
+
+export async function onRequestGet({ request, env }) {
+  if (!env || !env.DB) {
+    return json({ authenticated: false, error: "Binding D1 « DB » introuvable." }, 500);
   }
-  if (id.length < 8) {
-    return json({ error: "Identifiant de session manquant ou trop court." }, 400);
-  }
+
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!token) return json({ authenticated: false }, 401);
 
   try {
-    const res = await env.DB.prepare(
-      "DELETE FROM sessions WHERE token_hash LIKE ? || '%'"
-    )
-      .bind(id)
-      .run();
-    const supprimees = (res.meta && res.meta.changes) || 0;
-    await logAudit(env, request, g.user, "session.revoke", id);
-    return json({ ok: true, id, supprimees });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const tokenHash = bytesToHex(new Uint8Array(digest));
+    const now = Math.floor(Date.now() / 1000);
+
+    let row;
+    const levels = [
+      "u.droits, u.must_change, (SELECT m.droits FROM modeles m WHERE m.id = u.modele_id) AS mdroits",
+      "u.droits, u.must_change",
+      "1 AS base"
+    ];
+    for (const extra of levels) {
+      try {
+        row = await env.DB.prepare(
+          `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif, ${extra}
+             FROM sessions s
+             JOIN users u ON u.id = s.user_id
+            WHERE s.token_hash = ? AND s.exp > ?`
+        ).bind(tokenHash, now).first();
+        break;
+      } catch (e) { /* migration non appliquée : niveau inférieur */ }
+    }
+
+    if (!row || Number(row.actif) !== 1) {
+      return json(
+        { authenticated: false },
+        401,
+        { "Set-Cookie": SESSION_COOKIE + "=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0" }
+      );
+    }
+
+    const displayName = [row.prenom, row.nom].filter(Boolean).join(" ").trim();
+
+    return json({
+      authenticated: true,
+      exp: row.exp,
+      user: {
+        email: row.email,
+        role: row.profil,
+        nom: displayName || row.email,
+        ief: row.ief || null,
+        droits: (() => { const p = v => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }; return [...new Set([...p(row.droits), ...p(row.mdroits)])]; })(),
+        mustChange: Number(row.must_change) === 1
+      }
+    });
   } catch (error) {
-    return json(
-      { error: "Révocation de la session impossible.", detail: String((error && error.message) || error) },
-      500
-    );
+    return json({ authenticated: false, error: "Lecture de la session impossible." }, 500);
   }
 }
 
 export async function onRequest(context) {
-  const m = context.request.method;
-  if (m === "GET") return onRequestGet(context);
-  if (m === "DELETE") return onRequestDelete(context);
-  return methodNotAllowed();
+  if (context.request.method === "GET") return onRequestGet(context);
+  return json({ error: "Méthode non autorisée." }, 405);
 }

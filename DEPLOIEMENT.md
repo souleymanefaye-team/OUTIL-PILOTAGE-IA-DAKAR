@@ -8,10 +8,6 @@
 5. L'accueil est la « Vue d'ensemble » de `public/tableau-de-bord.html` (aucune dépendance externe hors police Inter et lecteur Excel à la demande).
    L'ancienne adresse `/accueil` redirige vers `/tableau-de-bord`.
 
-Worker Cloudflare existant : le build déploie avec `npx wrangler deploy -c wrangler.worker.toml`.
-`src/index.js` envoie `/api/login` au handler de connexion dédié, les autres `/api/*` au handler API commun et les chemins restants vers les assets statiques.
-Après publication, `/api/version` doit répondre `2027-01-06`.
-
 Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,quantum,phares}.js`,
 `public/{index,tableau-de-bord}.html`, `public/_routes.json`, `public/logo-ia-dakar.jpg`, `wrangler.toml`.
 IEF de l'Académie : Dakar-Plateau, Grand Dakar, Almadies, Parcelles Assainies (`src/config.js`).
@@ -73,3 +69,5 @@ Vue d'ensemble réorganisée en 6 sections numérotées (indicateurs, effectifs,
 Barre de navigation de la Vue d'ensemble personnalisable : style (pilules, plein, souligné, discret), couleur d'accent, fond, taille, alignement, angles, numéros, icônes, barre fixe ou non ; choix mémorisés ; section active surlignée au défilement. Interface seule, version 2027-01-05.
 
 Version 2027-01-06 : style de la barre de navigation de la Vue d'ensemble enregistré pour tous les utilisateurs (paramètre `nav_style`, aucune migration), bouton « Personnaliser » réservé à l'administrateur, 9 thèmes prêts à l'emploi. Déployer le serveur ET l'interface : `functions/api/[[path]].js` et `public/tableau-de-bord.html`.
+
+Menu latéral : « Couleurs du menu » et « Réduire le menu » réservés à l'administrateur ; les autres profils voient toujours le menu par défaut (réglages locaux éventuels ignorés). Interface seule, version 2027-01-06.
