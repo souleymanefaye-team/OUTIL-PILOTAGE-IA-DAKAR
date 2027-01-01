@@ -9,7 +9,7 @@
    L'ancienne adresse `/accueil` redirige vers `/tableau-de-bord`.
 
 Worker Cloudflare existant : le build déploie avec `npx wrangler deploy -c wrangler.worker.toml`.
-`src/index.js` envoie `/api/*` au handler API commun et les autres chemins vers les assets statiques.
+`src/index.js` envoie `/api/login` au handler de connexion dédié, les autres `/api/*` au handler API commun et les chemins restants vers les assets statiques.
 Après publication, `/api/version` doit répondre `2027-01-06`.
 
 Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,quantum,phares}.js`,
