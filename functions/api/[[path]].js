@@ -857,6 +857,51 @@ export async function onRequest({ request, env }) {
       return J(await notifRun(db, env, SET, url, false));
     }
     const u = await session(db, request); if (!u) return E(401, "Non connecté");
+    const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, ...
+    // --- Routes attendues par public/tableau-de-bord.html ---
+    if (a === "session" && m === "GET") {
+      let row = null;
+      try { row = await db.prepare("SELECT prenom, nom, ief FROM users WHERE id = ?").bind(u.id).first(); } catch (e) {}
+      const nom = row ? [row.prenom, row.nom].filter(Boolean).join(" ").trim() : "";
+      return J({ authenticated: true, user: { email: u.email, role: u.profil, nom: nom || u.email, ief: (row && row.ief) || null } });
+    }
+    if (a === "indicators" && m === "GET") {
+      const an = (url.searchParams.get("an") || "").trim(), ief = (url.searchParams.get("ief") || "").trim();
+      const norm = v => String(v == null ? "" : v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+      const RUB = [
+        { key: "pilotage", fiche: "Pilotage", title: "Pilotage", sub: "Effectif total", aliases: ["pilotage"] },
+        { key: "dipe", fiche: "DIPE", title: "DIPE", sub: "Taux brut de préscolarisation (%)", aliases: ["dipe"], src: "dipe" },
+        { key: "element", fiche: "Élémentaire", title: "Élémentaire", sub: "Élèves par classe", aliases: ["elementaire", "element"] },
+        { key: "fond", fiche: "Cycle fondamental", title: "Cycle fondamental", sub: "Élèves par classe", aliases: ["fondamental", "cycle fondamental", "fond"] },
+        { key: "second", fiche: "Secondaire", title: "Secondaire", sub: "Élèves par classe", aliases: ["secondaire", "second"] },
+        { key: "daara", fiche: "Daara / EBJA", title: "Daara / EBJA", sub: "Apprentis par facilitateur", aliases: ["daara", "ebja", "daara / ebja", "daara/ebja"] },
+        { key: "complet", fiche: "Complétude", title: "Complétude", sub: "Fiches reçues", aliases: ["completude", "complet"] },
+        { key: "parite", fiche: "Parité F/G", title: "Parité F/G", sub: "Indice global", aliases: ["parite", "parite f/g", "parite fg"] }
+      ];
+      const fr = ief
+        ? await db.prepare("SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND ief = ? AND deleted = 0 GROUP BY r").bind(an, ief).all()
+        : await db.prepare("SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND deleted = 0 GROUP BY r").bind(an).all();
+      const counts = new Map();
+      for (const row of (fr.results || [])) { const k = norm(row.r); if (k) counts.set(k, (counts.get(k) || 0) + Number(row.n || 0)); }
+      const dr = ief
+        ? await db.prepare("SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ? AND ief = ?").bind(an, ief).first()
+        : await db.prepare("SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ?").bind(an).first();
+      const dipeCount = Number((dr && dr.n) || 0);
+      const er = ief
+        ? await db.prepare("SELECT COUNT(*) AS n FROM etab WHERE deleted = 0 AND ief = ?").bind(ief).first()
+        : await db.prepare("SELECT COUNT(*) AS n FROM etab WHERE deleted = 0").first();
+      const indicators = RUB.map(r => {
+        let count = 0;
+        if (r.src === "dipe") count = dipeCount;
+        else for (const al of r.aliases) count += counts.get(norm(al)) || 0;
+        return { key: r.key, fiche: r.fiche, title: r.title, sub: r.sub, count, status: count > 0 ? "recu" : "attente" };
+      });
+      return J({
+        an, ief: ief || null, generatedAt: new Date().toISOString(),
+        totals: { fiches: indicators.filter(i => i.key !== "dipe").reduce((s, i) => s + i.count, 0), dipe: dipeCount, etablissements: Number((er && er.n) || 0) },
+        indicators
+      });
+    }
     const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
     if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
