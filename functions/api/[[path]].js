@@ -914,8 +914,8 @@ export async function onRequest({ request, env }) {
     const mfaState = async () => { if (!mfaDone) { mfaOn = await totpOn(db, u.id); mfaDone = true; } return mfaOn; };
     let mfaReq = false;
     if (mfaPol > 0) { const on = await mfaState(); mfaReq = on === 0 && (mfaPol === 2 || u.profil === "admin"); }
-    if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
-    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: (await mfaState()) === 1, requis: mfaReq } });
+    if (mfaReq && !["2fa", "me", "session", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
+    if ((a === "me" || a === "session") && m === "GET") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
     if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet);
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
     if (a === "audit" && m === "GET") return await auditList(db, u);
