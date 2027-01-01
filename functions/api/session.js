@@ -1,5 +1,11 @@
 /**
- * GET /api/session — vérifie la session côté serveur via le cookie ief_session.
+ * GET /api/session
+ *
+ * Vérifie la session côté serveur à partir du cookie `ief_session`.
+ * Permet au tableau de bord de ne pas se fier au seul localStorage.
+ *
+ * Réponse 200 : { authenticated: true, user: { email, role, nom, ief }, exp }
+ * Réponse 401 : { authenticated: false }
  */
 
 const SESSION_COOKIE = "ief_session";
@@ -41,23 +47,12 @@ export async function onRequestGet({ request, env }) {
     const tokenHash = bytesToHex(new Uint8Array(digest));
     const now = Math.floor(Date.now() / 1000);
 
-    let row;
-    const levels = [
-      "u.droits, u.must_change, (SELECT m.droits FROM modeles m WHERE m.id = u.modele_id) AS mdroits",
-      "u.droits, u.must_change",
-      "1 AS base"
-    ];
-    for (const extra of levels) {
-      try {
-        row = await env.DB.prepare(
-          `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif, ${extra}
-             FROM sessions s
-             JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = ? AND s.exp > ?`
-        ).bind(tokenHash, now).first();
-        break;
-      } catch (e) { /* migration non appliquée : niveau inférieur */ }
-    }
+    const row = await env.DB.prepare(
+      `SELECT s.exp, u.email, u.profil, u.prenom, u.nom, u.ief, u.actif
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND s.exp > ?`
+    ).bind(tokenHash, now).first();
 
     if (!row || Number(row.actif) !== 1) {
       return json(
@@ -76,13 +71,14 @@ export async function onRequestGet({ request, env }) {
         email: row.email,
         role: row.profil,
         nom: displayName || row.email,
-        ief: row.ief || null,
-        droits: (() => { const p = v => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }; return [...new Set([...p(row.droits), ...p(row.mdroits)])]; })(),
-        mustChange: Number(row.must_change) === 1
+        ief: row.ief || null
       }
     });
   } catch (error) {
-    return json({ authenticated: false, error: "Lecture de la session impossible." }, 500);
+    return json(
+      { authenticated: false, error: "Lecture de la session impossible." },
+      500
+    );
   }
 }
 
