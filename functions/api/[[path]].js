@@ -455,10 +455,10 @@ async function mfaApi(db, env, u, act, body, SET) {
   }
   return E(404, "Introuvable");
 }
-
 // ---- Restauration d'une sauvegarde (par lots envoyés depuis le navigateur ; idempotent)
 const RESTORE_ORDER = ["settings", "modeles", "custom_profiles", "etab", "cal", "cal_ief", "fiches", "dipe_syntheses", "users", "audit", "acces", "notifs"];
 const RESTORE_REPLACE = new Set(["etab", "cal", "cal_ief", "fiches", "dipe_syntheses", "modeles", "custom_profiles", "settings", "audit", "acces", "notifs"]);
+/
 async function restaurerApi(db, u, body) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   const etape = body.etape;
@@ -909,7 +909,7 @@ export async function onRequest({ request, env }) {
         indicators
       });
     }
-    // État de la double authentification, calculé une seule fois et seulement si nécessaire.
+    // État de la double authentification : calculé une seule fois, et seulement si nécessaire.
     let mfaOn = null, mfaDone = false;
     const mfaState = async () => { if (!mfaDone) { mfaOn = await totpOn(db, u.id); mfaDone = true; } return mfaOn; };
     let mfaReq = false;
@@ -963,4 +963,47 @@ export async function onRequest({ request, env }) {
     if (a === "ief" && m === "DELETE" && b) {
       const x = await db.prepare("SELECT r, ief, deleted FROM fiches WHERE id = ?").bind(b).first();
       if (!x || x.deleted) return J({ ok: 1 }); if (!vr(u, x.r, x.ief)) return E(403, "Droits insuffisants");
-      await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts
+      await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
+    }
+    if (a === "etab" && m === "PUT" && b) {
+      const { r, ief, nom } = body;
+      if (!C.REG.includes(r) || !C.IEF.includes(ief) || typeof nom !== "string" || !nom.trim() || nom.length > 150) return E(400, "Données invalides");
+      if (!vr(u, r, ief)) return E(403, "Droits insuffisants");
+      const statut = body.statut || null; if (statut && !STATUTS.includes(statut)) return E(400, "Statut d'établissement invalide");
+      if (r === "dipe") {
+        const code = String(body.code || "").trim().toUpperCase();
+        if (!CODE_RE.test(code)) return E(400, "Code requis (lettres, chiffres, . _ / -, 30 caractères maximum)");
+        if (!C.DT.includes(body.typ)) return E(400, "Type requis : EM, CTP ou CPE");
+        if (!statut) return E(400, "Statut requis : public, privé ou communautaire");
+        if (etIdD(ief, code) !== b) return E(400, "Identifiant incohérent");
+        try {
+          const dup = await db.prepare("SELECT id FROM etab WHERE r = 'dipe' AND code = ? AND deleted = 0 AND id <> ?").bind(code, b).first(); if (dup) return E(409, "Ce code est déjà attribué à un autre établissement");
+          await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, code, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom.replace(/\s+/g, " ").trim(), body.typ, statut, code, now()).run();
+        } catch (e) { if (/code/i.test(String(e && e.message))) return E(409, MIG12); throw e; }
+        return J({ ok: 1 });
+      }
+      if (etId(r, ief, nom) !== b) return E(400, "Identifiant incohérent");
+      const typ = r === "sec" ? body.typ : null; if (r === "sec" && !["long", "court"].includes(typ)) return E(400, "Type de lycée requis (cycle long ou cycle court)");
+      try {
+        if (statut) await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, statut, now()).run();
+        else await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, now()).run();
+      } catch (e) { if (/statut/i.test(String(e && e.message))) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); throw e; }
+      return J({ ok: 1 });
+    }
+    if (a === "etab" && m === "DELETE" && b) {
+      const x = await db.prepare("SELECT r, ief, nom, deleted FROM etab WHERE id = ?").bind(b).first();
+      if (!x || x.deleted) return J({ ok: 1 }); if (!vr(u, x.r, x.ief)) return E(403, "Droits insuffisants");
+      const t = now();
+      if (x.r === "dipe") { await db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b).run(); return J({ ok: 1 }); }
+      await db.batch([db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b), db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE r = ? AND ief = ? AND com = ? AND deleted = 0").bind(t, x.r, x.ief, x.nom)]);
+      return J({ ok: 1 });
+    }
+    if (a === "cal" && m === "PUT" && b) {
+      const { an, r, date } = body;
+      if (!planif(u)) return E(403, "Droits insuffisants");
+      if (!C.F[r] || !/^\d{4}-\d{4}$/.test(an) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || b !== an + "_" + r) return E(400, "Données invalides");
+      await db.prepare("INSERT INTO cal(id, an, r, date, ts) VALUES(?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, ts = excluded.ts").bind(b, an, r, date, now()).run(); await audit(db, u.email, "Calendrier de collecte", an + " · " + r, "Date limite : " + date); return J({ ok: 1 });
+    }
+    return E(404, "Route API inconnue : " + url.pathname);
+  } catch (e) { console.error(e); return E(500, "Erreur serveur"); }
+}
