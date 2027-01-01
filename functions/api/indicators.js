@@ -1,19 +1,36 @@
 /**
  * GET /api/indicators?an=2026-2027&ief=IEF%20Dakar
- * Retourne l'état des 8 rubriques du tableau de bord depuis D1.
+ *
+ * Retourne l'état des 8 rubriques du tableau de bord, calculé depuis la base D1
+ * (binding « DB »). Aucune donnée n'est inventée : une rubrique sans fiche
+ * remontée est renvoyée avec count = 0 et status = "attente".
+ *
+ * Tables utilisées :
+ *   fiches          (id, r, an, ief, com, st, data, par, ts, deleted)
+ *   dipe_syntheses  (id, an, ief, data, par, ts)
+ *   etab            (id, r, ief, nom, ts, deleted)
  */
 
 const RUBRIQUES = [
-  { key: "pilotage", fiche: "Pilotage",          title: "Pilotage",          sub: "Effectif total",                    aliases: ["pilotage"] },
-  { key: "dipe",     fiche: "DIPE",              title: "DIPE",              sub: "Taux brut de préscolarisation (%)", aliases: ["dipe"], source: "dipe_syntheses" },
-  { key: "element",  fiche: "Élémentaire",       title: "Élémentaire",       sub: "Élèves par classe",                 aliases: ["elementaire", "element"] },
-  { key: "fond",     fiche: "Moyen",             title: "Moyen",             sub: "Collèges (6e à 3e)",                    aliases: ["cf", "moyen", "fondamental", "cycle fondamental", "fond"] },
-  { key: "second",   fiche: "Moyen Secondaire", title: "Moyen Secondaire", sub: "Lycées cycle long et court",                 aliases: ["sec", "moyen secondaire", "secondaire", "second"] },
-  { key: "daara",    fiche: "Daara / EBJA",      title: "Daara / EBJA",      sub: "Apprentis par facilitateur",        aliases: ["daara", "ebja", "daara / ebja", "daara/ebja"] },
-  { key: "complet",  fiche: "Complétude",        title: "Complétude",        sub: "Fiches reçues",                     aliases: ["completude", "complet"] },
-  { key: "parite",   fiche: "Parité F/G",        title: "Parité F/G",        sub: "Indice global",                     aliases: ["parite", "parite f/g", "parite fg"] }
+  { key: "pilotage", fiche: "Pilotage", title: "Pilotage", sub: "Effectif total",
+    aliases: ["pilotage"] },
+  { key: "dipe", fiche: "DIPE", title: "DIPE", sub: "Taux brut de préscolarisation (%)",
+    aliases: ["dipe"], source: "dipe_syntheses" },
+  { key: "element", fiche: "Élémentaire", title: "Élémentaire", sub: "Élèves par classe",
+    aliases: ["elementaire", "element"] },
+  { key: "fond", fiche: "Cycle fondamental", title: "Cycle fondamental", sub: "Élèves par classe",
+    aliases: ["fondamental", "cycle fondamental", "fond"] },
+  { key: "second", fiche: "Secondaire", title: "Secondaire", sub: "Élèves par classe",
+    aliases: ["secondaire", "second"] },
+  { key: "daara", fiche: "Daara / EBJA", title: "Daara / EBJA", sub: "Apprentis par facilitateur",
+    aliases: ["daara", "ebja", "daara / ebja", "daara/ebja"] },
+  { key: "complet", fiche: "Complétude", title: "Complétude", sub: "Fiches reçues",
+    aliases: ["completude", "complet"] },
+  { key: "parite", fiche: "Parité F/G", title: "Parité F/G", sub: "Indice global",
+    aliases: ["parite", "parite f/g", "parite fg"] }
 ];
 
+/** Minuscules, sans accents, espaces normalisés. */
 function normalize(value) {
   return String(value == null ? "" : value)
     .normalize("NFD")
@@ -39,29 +56,46 @@ export async function onRequestGet({ request, env }) {
   const ief = (url.searchParams.get("ief") || "").trim();
 
   if (!env || !env.DB) {
-    return json({ error: "Binding D1 « DB » introuvable." }, 500);
+    return json(
+      { error: "Binding D1 « DB » introuvable. Vérifiez la configuration du projet." },
+      500
+    );
   }
 
   try {
+    /* --- Fiches remontées, par rubrique --- */
     const fichesStmt = ief
-      ? env.DB.prepare("SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND ief = ? AND deleted = 0 GROUP BY r").bind(an, ief)
-      : env.DB.prepare("SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND deleted = 0 GROUP BY r").bind(an);
+      ? env.DB.prepare(
+          "SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND ief = ? AND deleted = 0 GROUP BY r"
+        ).bind(an, ief)
+      : env.DB.prepare(
+          "SELECT r, COUNT(*) AS n FROM fiches WHERE an = ? AND deleted = 0 GROUP BY r"
+        ).bind(an);
 
     const fichesResult = await fichesStmt.all();
     const fichesRows = fichesResult.results || [];
 
+    /* --- Synthèses DIPE --- */
     const dipeStmt = ief
-      ? env.DB.prepare("SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ? AND ief = ?").bind(an, ief)
-      : env.DB.prepare("SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ?").bind(an);
+      ? env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ? AND ief = ?"
+        ).bind(an, ief)
+      : env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM dipe_syntheses WHERE an = ?"
+        ).bind(an);
 
     const dipeRow = await dipeStmt.first();
 
+    /* --- Établissements de référence --- */
     const etabStmt = ief
-      ? env.DB.prepare("SELECT COUNT(*) AS n FROM etab WHERE deleted = 0 AND ief = ?").bind(ief)
+      ? env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM etab WHERE deleted = 0 AND ief = ?"
+        ).bind(ief)
       : env.DB.prepare("SELECT COUNT(*) AS n FROM etab WHERE deleted = 0");
 
     const etabRow = await etabStmt.first();
 
+    /* --- Index des compteurs par rubrique normalisée --- */
     const counts = new Map();
     for (const row of fichesRows) {
       const key = normalize(row.r);
@@ -97,7 +131,9 @@ export async function onRequestGet({ request, env }) {
       ief: ief || null,
       generatedAt: new Date().toISOString(),
       totals: {
-        fiches: indicators.filter((i) => i.key !== "dipe").reduce((s, i) => s + i.count, 0),
+        fiches: indicators
+          .filter((i) => i.key !== "dipe")
+          .reduce((sum, i) => sum + i.count, 0),
         dipe: dipeCount,
         etablissements: Number((etabRow && etabRow.n) || 0)
       },
@@ -105,13 +141,19 @@ export async function onRequestGet({ request, env }) {
     });
   } catch (error) {
     return json(
-      { error: "Lecture de la base impossible.", detail: String((error && error.message) || error) },
+      {
+        error: "Lecture de la base impossible.",
+        detail: String((error && error.message) || error)
+      },
       500
     );
   }
 }
 
+/** Toute autre méthode HTTP. */
 export async function onRequest(context) {
-  if (context.request.method === "GET") return onRequestGet(context);
+  if (context.request.method === "GET") {
+    return onRequestGet(context);
+  }
   return json({ error: "Méthode non autorisée." }, 405);
 }
