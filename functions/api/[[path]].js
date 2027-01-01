@@ -9,6 +9,9 @@ import { newSecret, totpCheck, otpauth, newRecoveryCodes, hashCode, sealSecret, 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...h } });
 const E = (s, m) => J({ error: m }, s);
 const now = () => Date.now(), RUB = [...Object.keys(C.F), "qh", "ph", "ci", "ev"];
+// Les sessions peuvent stocker leur expiration en millisecondes (login actuel) ou en secondes (ancien cookie) :
+// on normalise toujours la comparaison.
+const expMs = e => (+e || 0) < 1e11 ? (+e || 0) * 1000 : (+e || 0);
 const okProfil = p => ["admin", "ia", "pl"].includes(p) || (typeof p === "string" && ((p.startsWith("b:") && RUB.includes(p.slice(2))) || (/^[ia]:/.test(p) && C.IEF.includes(p.slice(2)))));
 const txt = v => String(v == null ? "" : v).trim().slice(0, 80);
 const STATUTS = ["public", "prive", "communautaire"];
@@ -24,10 +27,10 @@ const DR_R = [...Object.keys(C.F), "qh", "ph", "ci", "ev"];
 const DROITS = [...DR_R.flatMap(r => ["w:" + r, "v:" + r]), "cal"];
 const okDroits = d => Array.isArray(d) && d.length <= 40 && d.every(x => DROITS.includes(x));
 const hasDr = (u, c) => Array.isArray(u.dr) && u.dr.includes(c);
+const hasR = (u, r) => hasDr(u, "w:" + r) || hasDr(u, "v:" + r);
 const seeAllDipe = u => ["admin", "ia", "pl", "b:dipe"].includes(u.profil) || (!scopedIef(u) && hasR(u, "dipe"));
 const canSeeEtab = (u, r, ief) => r !== "dipe" || seeAllDipe(u) || scopedIef(u) === ief;
 const canSeeEtabId = (u, id) => { const m = /^dipe_(\d+)_/.exec(String(id)); return !m || seeAllDipe(u) || C.IEF[+m[1]] === scopedIef(u); };
-const hasR = (u, r) => hasDr(u, "w:" + r) || hasDr(u, "v:" + r);
 const inScope = (u, i) => { const m = /^[ia]:(.+)$/.exec(u.profil); return !m || m[1] === i; };
 const vr = (u, r, i) => adm(u) || u.profil === "i:" + i || u.profil === "b:" + r || (hasDr(u, "v:" + r) && inScope(u, i));        // valide, supprime, gère le registre
 const wr = (u, r, i) => vr(u, r, i) || u.profil === "a:" + i || (hasDr(u, "w:" + r) && inScope(u, i));                             // saisit
@@ -58,32 +61,35 @@ async function audit(db, actor, action, cible, detail) { try { await db.prepare(
 const num = v => Number.isInteger(v) && v >= 0 && v <= 1e7;
 const idOf = (r, an, i, c) => C.U[r] ? [r, an, C.IEF.indexOf(i), C.hs(c)].join("_") : [r, an, C.IEF.indexOf(i), C.GEO[i].indexOf(c)].join("_");
 const etId = (r, i, n) => [r, C.IEF.indexOf(i), C.hs(n)].join("_");
-const cookie = (v, age, url) => `sid=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}` + (url.protocol === "https:" ? "; Secure" : "");
+const cookie = (v, age, url, name = "sid") => `${name}=${v}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${age}` + (url.protocol === "https:" ? "; Secure" : "");
+// Réponse avec plusieurs en-têtes Set-Cookie (déconnexion : on efface les deux cookies de session possibles).
+const Jc = (o, s, cookies) => { const h = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" }); for (const c of cookies) h.append("Set-Cookie", c); return new Response(JSON.stringify(o), { status: s, headers: h }); };
 
 let NEW10;   // migration 0010 (sessions détaillées, journal d'accès, notifications) : inconnu / oui / non
 async function session(db, request) {
-  // Accepte le cookie du login actuel (ief_session, exp en secondes) et l'ancien (sid, exp en ms).
+  // Accepte le cookie du login actuel (sid) et l'ancien (ief_session) ; l'expiration est vérifiée dans les deux cas.
   const ck = (request.headers.get("Cookie") || "").split(";").map(s => s.trim());
   const nw = ck.find(s => s.startsWith("ief_session=")), ol = ck.find(s => s.startsWith("sid="));
   const tk = nw ? nw.slice(12) : ol ? ol.slice(4) : null; if (!tk) return null;
-  const th = await sha256(tk), exp = nw ? Math.floor(now() / 1000) : now();
-  const sel = ["u.id, u.email, u.profil", "u.id, u.email, u.profil, u.droits, u.must_change", "u.id, u.email, u.profil, u.droits, u.must_change, (SELECT m.droits FROM modeles m WHERE m.id = u.modele_id) AS mdroits"];
-  const from = " FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.exp > ? AND u.actif = 1";
+  const th = await sha256(tk);
+  const sel = ["u.id, u.email, u.profil, s.exp AS exp", "u.id, u.email, u.profil, u.droits, u.must_change, s.exp AS exp", "u.id, u.email, u.profil, u.droits, u.must_change, (SELECT m.droits FROM modeles m WHERE m.id = u.modele_id) AS mdroits, s.exp AS exp"];
+  const from = " FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.actif = 1";
   let u, lvl = LVL < 2 && Date.now() - LVLT > 60000 ? 2 : LVL;
   for (; lvl >= 0; lvl--) {
-    try { u = await db.prepare("SELECT " + sel[lvl] + from).bind(th, exp).first(); break; }
+    try { u = await db.prepare("SELECT " + sel[lvl] + from).bind(th).first(); break; }
     catch (e) { if (!/droits|must_change|modele|no such/i.test(String(e && e.message))) throw e; }
   }
   if (lvl < 0) lvl = 0;
   if (lvl !== LVL) { LVL = lvl; LVLT = Date.now(); }
-  if (u && NEW10 !== false) { try { await db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND (last_seen IS NULL OR last_seen < ?)").bind(now(), th, now() - 300000).run(); NEW10 = true; } catch (e) { if (/last_seen/i.test(String(e && e.message))) NEW10 = false; } }
-  return u ? { ...u, th, dr: [...new Set([...parseDr(u.droits), ...parseDr(u.mdroits)])], mc: !!u.must_change } : null;
+  if (!u || expMs(u.exp) <= now()) return null;
+  if (NEW10 !== false) { try { await db.prepare("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND (last_seen IS NULL OR last_seen < ?)").bind(now(), th, now() - 300000).run(); NEW10 = true; } catch (e) { if (/last_seen/i.test(String(e && e.message))) NEW10 = false; } }
+  return { ...u, th, dr: [...new Set([...parseDr(u.droits), ...parseDr(u.mdroits)])], mc: !!u.must_change };
 }
 async function login(db, request, body, url) {
   const ip = request.headers.get("CF-Connecting-IP") || "?", t = now();
   const r = await db.prepare("SELECT n, t FROM essais WHERE ip = ?").bind(ip).first();
   if (r && t - r.t <= 9e5 && r.n >= 10) return E(429, "Trop de tentatives, réessayez dans quelques minutes.");
- const email = String(body.email || body.identifiant || "").trim().toLowerCase(), pw = String(body.password || "");
+  const email = String(body.email || body.identifiant || "").trim().toLowerCase(), pw = String(body.password || "");
   const u = email ? await db.prepare("SELECT id, email, profil, hash, actif FROM users WHERE email = ?").bind(email).first() : null;
   const ok = u && u.actif === 1 ? await checkPw(pw, u.hash) : (await hashPw(pw), false);
   if (!ok) {
@@ -116,6 +122,7 @@ async function putFiche(db, u, id, b) {
 
 const INVITE_SQL_ERR = /modele_id|etat|echecs|verrou_jusqua|invite_hash|invite_exp|modeles/i;
 const MIG9 = "Migration 0009 non appliquée sur la base D1 (invitations, modèles de droits, verrouillage).";
+const MIG11 = "Migration 0011 non appliquée sur la base D1 (double authentification).";
 const userRow = async (db, id) => { try { return await db.prepare("SELECT email, profil, actif, etat FROM users WHERE id = ?").bind(id).first(); } catch (e) { return await db.prepare("SELECT email, profil, actif FROM users WHERE id = ?").bind(id).first(); } };
 
 async function sendMail(env, set, to, sujet, texte, html) {
@@ -127,7 +134,7 @@ async function sendMail(env, set, to, sujet, texte, html) {
     return { ok: true };
   } catch (e) { return { ok: false, raison: "echec", detail: String(e && e.message || e) }; }
 }
-async function invite(db, env, set, url, id, email, prenom, h) {
+async function invite(db, env, set, url, id, email, prenom) {
   const tk = token(), exp = now() + (+set.invite_h || 72) * 3600000;
   await db.prepare("UPDATE users SET invite_hash = ?, invite_exp = ?, etat = 'invite', actif = 0 WHERE id = ?").bind(await sha256(tk), exp, id).run();
   const link = url.origin + "/invitation.html?t=" + tk, ia = set.nom_ia;
@@ -144,7 +151,8 @@ async function users(db, u, m, b, body, env, url) {
   if (!b && m === "GET") {
     let rows, lv = 0; for (; lv < 3; lv++) { try { rows = (await db.prepare(sels[lv]).all()).results; break; } catch (e) { if (lv === 2) throw e; } }
     const t = now(); let mf = {}; try { (await db.prepare("SELECT id, totp_on FROM users").all()).results.forEach(x => { mf[x.id] = +x.totp_on === 1; }); } catch (e) { /* migration 0011 */ }
-    return J({ users: rows.map(x => ({ mfa: !!mf[x.id], id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null, modeleId: x.modele_id || null, etat: x.etat || "actif", verrou: (x.verrou_jusqua || 0) > t, verrouJusqua: (x.verrou_jusqua || 0) > t ? x.verrou_jusqua : 0, echecs: x.echecs || 0 })), domaine: SET.mail_domain, migration: lv <= 1, migration9: lv === 0, mail: !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)) });
+    // lv = 0 : schéma complet · lv = 1 : migration 0009 manquante · lv = 2 : migration 0008 manquante
+    return J({ users: rows.map(x => ({ mfa: !!mf[x.id], id: x.id, email: x.email, profil: x.profil, actif: !!x.actif, prenom: x.prenom, nom: x.nom, telephone: x.telephone, droits: parseDr(x.droits), mustChange: !!x.must_change, lastLogin: x.last_login || null, modeleId: x.modele_id || null, etat: x.etat || "actif", verrou: (x.verrou_jusqua || 0) > t, verrouJusqua: (x.verrou_jusqua || 0) > t ? x.verrou_jusqua : 0, echecs: x.echecs || 0 })), domaine: SET.mail_domain, migration: lv === 2, migration9: lv >= 1, mail: !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)) });
   }
   if (!b && m === "POST") {
     const email = String(body.email || "").trim().toLowerCase();
@@ -158,7 +166,7 @@ async function users(db, u, m, b, body, env, url) {
     try {
       if (mode === "invitation") {
         const tmp = await hashPw(token());
-        const r = await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change, modele_id, etat) VALUES(?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, 'invite')").bind(email, body.profil, tmp, now(), prenom, nom, tel, JSON.stringify(droits), mid).run();
+        await db.prepare("INSERT INTO users(email, profil, hash, actif, created, prenom, nom, telephone, droits, must_change, modele_id, etat) VALUES(?, ?, ?, 0, ?, ?, ?, ?, ?, 0, ?, 'invite')").bind(email, body.profil, tmp, now(), prenom, nom, tel, JSON.stringify(droits), mid).run();
         id = (await db.prepare("SELECT id FROM users WHERE email = ?").bind(email).first()).id;
       } else {
         const manual = body.password !== undefined && String(body.password) !== "";
@@ -304,14 +312,14 @@ async function backup(db, u, url) {
 
 // ---- Sessions actives et journal d'accès (migration 0010)
 const MIG10 = "Migration 0010 non appliquée sur la base D1 (sessions détaillées, journal d'accès, notifications).";
-const expMs = e => e < 1e11 ? e * 1000 : e;
 async function sessionsApi(db, u, m, b, url) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   if (!b && m === "GET") {
     let rows, mig = true;
-    try { rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, s.created, s.last_seen, s.ip, s.ua, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.exp > ? ORDER BY COALESCE(s.last_seen, s.created, 0) DESC").bind(Math.floor(now() / 1000)).all()).results; }
-    catch (e) { if (!/created|last_seen|ip|ua/i.test(String(e && e.message))) throw e; mig = false; rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.exp > ? ORDER BY s.exp DESC").bind(Math.floor(now() / 1000)).all()).results; }
-    return J({ migration10: mig, items: rows.map(x => ({ id: x.id, uid: x.uid, email: x.email, nom: ((x.prenom || "") + " " + (x.nom || "")).trim(), profil: x.profil, created: x.created || null, lastSeen: x.last_seen || x.created || null, ip: x.ip || "", ua: x.ua || "", exp: expMs(x.exp), current: x.token_hash === u.th })) });
+    try { rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, s.created, s.last_seen, s.ip, s.ua, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY COALESCE(s.last_seen, s.created, 0) DESC").all()).results; }
+    catch (e) { if (!/created|last_seen|ip|ua/i.test(String(e && e.message))) throw e; mig = false; rows = (await db.prepare("SELECT s.rowid AS id, s.token_hash, s.exp, u.id AS uid, u.email, u.prenom, u.nom, u.profil FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY s.exp DESC").all()).results; }
+    const t = now();
+    return J({ migration10: mig, items: rows.filter(x => expMs(x.exp) > t).map(x => ({ id: x.id, uid: x.uid, email: x.email, nom: ((x.prenom || "") + " " + (x.nom || "")).trim(), profil: x.profil, created: x.created || null, lastSeen: x.last_seen || x.created || null, ip: x.ip || "", ua: x.ua || "", exp: expMs(x.exp), current: x.token_hash === u.th })) });
   }
   if (m !== "DELETE") return E(405, "Méthode non autorisée");
   if (b) {
@@ -359,7 +367,6 @@ async function anneeOuvrir(db, u, body) {
 }
 
 // ---- Notifications automatiques (relances avant date limite, alerte comptes à valider)
-const NOTIF_TXT = { relance: "Relance" };
 const jd = d => d.slice(8, 10) + "/" + d.slice(5, 7) + "/" + d.slice(0, 4);
 async function notifPlan(db, SET) {
   const jours = String(SET.relance_jours).split(",").map(x => +x).filter(n => Number.isInteger(n) && n >= 0 && n <= 60), dt = new Date(), t0 = Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
@@ -386,7 +393,7 @@ async function notifPlan(db, SET) {
   return { relances, alertes, admins };
 }
 async function notifRun(db, env, SET, url, dry) {
-  const plan = await notifPlan(db, SET), res = { dry, relances: plan.relances.length, alertes: plan.alertes.length, envoyes: 0, echecs: 0, non_configure: false, sans_destinataire: plan.relances.filter(x => !x.dest.length).length, plan: undefined };
+  const plan = await notifPlan(db, SET), res = { dry, relances: plan.relances.length, alertes: plan.alertes.length, envoyes: 0, echecs: 0, non_configure: false, sans_destinataire: plan.relances.filter(x => !x.dest.length).length };
   if (dry) { res.plan = { relances: plan.relances.map(({ cle, ...x }) => x), alertes: plan.alertes.map(({ cle, ...x }) => x), admins: plan.admins.map(x => x.email) }; res.mail_ok = !!(env && env.RESEND_API_KEY && (SET.mail_from || env.MAIL_FROM)); return res; }
   const ia = SET.nom_ia, lien = url.origin + "/tableau-de-bord", ok = new Set(), par = new Map();
   for (const it of plan.relances) for (const d of it.dest) { if (!par.has(d.email)) par.set(d.email, { prenom: d.prenom, items: [] }); par.get(d.email).items.push(it); }
@@ -413,8 +420,7 @@ const RUBN = { dipe: "Synthèse DIPE", elem: "Élémentaire", cf: "Moyen", sec: 
 
 // ---- Double authentification
 async function totpOn(db, id) { try { const r = await db.prepare("SELECT totp_on FROM users WHERE id = ?").bind(id).first(); return r && +r.totp_on === 1 ? 1 : 0; } catch (e) { return null; } }
-const MIG11 = "Migration 0011 non appliquée sur la base D1 (double authentification).";
-async function mfaApi(db, env, u, act, body, SET, url) {
+async function mfaApi(db, env, u, act, body, SET) {
   let r; try { r = await db.prepare("SELECT hash, totp_on, totp_secret, totp_last, totp_recovery FROM users WHERE id = ?").bind(u.id).first(); } catch (e) { return E(409, MIG11); }
   if (!r) return E(404, "Utilisateur introuvable");
   const verifPw = async pw => { let ok = await checkPw(String(pw || ""), r.hash); if (!ok && /^[a-f0-9]{64}$/i.test(String(r.hash))) ok = (await sha256(String(pw || ""))) === String(r.hash).toLowerCase(); return ok; };
@@ -511,7 +517,7 @@ async function changePassword(db, u, body) {
   return J({ ok: 1 });
 }
 
-async function auditList(db, u, url) {
+async function auditList(db, u) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
   try { const { results } = await db.prepare("SELECT id, ts, actor, action, cible, detail FROM audit ORDER BY id DESC LIMIT 300").all(); return J({ items: results }); }
   catch (e) { if (/audit/i.test(String(e && e.message))) return J({ items: [], migration: false }); throw e; }
@@ -546,13 +552,13 @@ async function dipe(db, u, m, b, body) {
 
 async function etabImport(db, u, body) {
   if (!adm(u)) return E(403, "Réservé à l'administrateur");
-  const r = body.r, items = body.items, dipe = r === "dipe";
+  const r = body.r, items = body.items, isDipe = r === "dipe";
   if (!C.REG.includes(r) || !Array.isArray(items) || !items.length || items.length > 500) return E(400, "Données invalides (rubrique ou lot de 1 à 500 lignes)");
   const seen = new Map(), bad = [], codes = new Map();
   items.forEach((x, i) => {
-    const nom = String(x && x.nom || "").replace(/\s+/g, " ").trim(), ief = x && x.ief, typ = r === "sec" || dipe ? x.typ : null, statut = x && x.statut ? x.statut : null;
+    const nom = String(x && x.nom || "").replace(/\s+/g, " ").trim(), ief = x && x.ief, typ = r === "sec" || isDipe ? x.typ : null, statut = x && x.statut ? x.statut : null;
     if (!nom || nom.length > 150 || !C.IEF.includes(ief) || (r === "sec" && !["long", "court"].includes(typ)) || (statut && !STATUTS.includes(statut))) { bad.push(i + 1); return; }
-    if (dipe) {
+    if (isDipe) {
       const code = String(x.code || "").trim().toUpperCase(), id = CODE_RE.test(code) ? etIdD(ief, code) : null;
       if (!id || !C.DT.includes(typ) || !statut || (codes.has(code) && codes.get(code) !== id)) { bad.push(i + 1); return; }
       codes.set(code, id); seen.set(id, { id, ief, nom, typ, statut, code, district: "", commune: "" }); return;
@@ -560,7 +566,7 @@ async function etabImport(db, u, body) {
     seen.set(etId(r, ief, nom), { id: etId(r, ief, nom), ief, nom, typ, statut, district: txt(x.district), commune: txt(x.commune) });
   });
   if (bad.length) return E(400, "Lignes invalides : " + bad.slice(0, 10).join(", "));
-  if (dipe) {
+  if (isDipe) {
     try {
       const { results } = await db.prepare("SELECT id, code FROM etab WHERE r = 'dipe' AND deleted = 0 AND code IS NOT NULL").all(), pris = new Map(results.map(e => [e.code, e.id]));
       const cf = [...codes].filter(([c, id]) => pris.has(c) && pris.get(c) !== id).map(([c]) => c);
@@ -571,14 +577,16 @@ async function etabImport(db, u, body) {
   const had = new Map(ex.results.map(e => [e.id, e.deleted])); let created = 0, updated = 0; const t = now();
   // Le statut n'est écrit que s'il est fourni : l'import sans statut reste possible tant que la migration 0007 n'est pas appliquée.
   const withSt = [...seen.values()].some(x => x.statut);
-  const st = [...seen.values()].map(x => { had.has(x.id) && !had.get(x.id) ? updated++ : created++;
-    if (dipe) return db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune, statut, code) VALUES(?, ?, ?, ?, ?, ?, 0, '', '', ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.statut, x.code);
+  const st = [...seen.values()].map(x => {
+    had.has(x.id) && !had.get(x.id) ? updated++ : created++;
+    if (isDipe) return db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune, statut, code) VALUES(?, ?, ?, ?, ?, ?, 0, '', '', ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.statut, x.code);
     return withSt
       ? db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune, statut) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, statut = COALESCE(excluded.statut, etab.statut), ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune, x.statut)
-      : db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune); });
+      : db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted, district, commune) VALUES(?, ?, ?, ?, ?, ?, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, district = excluded.district, commune = excluded.commune, ts = excluded.ts, deleted = 0").bind(x.id, r, x.ief, x.nom, x.typ, t, x.district, x.commune);
+  });
   try { await db.batch(st); }
-  catch (e) { const m = String(e && e.message); if (dipe && /code/i.test(m)) return E(409, MIG12); if (/statut/i.test(m)) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); if (/district|commune/i.test(m)) return E(409, "Migration 0006 non appliquée sur la base D1 (colonnes district et commune manquantes)."); throw e; }
-  if (dipe) await audit(db, u.email, "Import des structures DIPE", "", created + " créée(s), " + updated + " mise(s) à jour");
+  catch (e) { const m = String(e && e.message); if (isDipe && /code/i.test(m)) return E(409, MIG12); if (/statut/i.test(m)) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); if (/district|commune/i.test(m)) return E(409, "Migration 0006 non appliquée sur la base D1 (colonnes district et commune manquantes)."); throw e; }
+  if (isDipe) await audit(db, u.email, "Import des structures DIPE", "", created + " créée(s), " + updated + " mise(s) à jour");
   return J({ ok: 1, created, updated, ignored: items.length - seen.size });
 }
 
@@ -846,7 +854,7 @@ export async function onRequest({ request, env }) {
     if (a === "login" && m === "POST") return await login(db, request, body, url);
     if (a === "logout" && m === "POST") {
       const u = await session(db, request); if (u) await db.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(u.th).run();
-      return J({ ok: 1 }, 200, { "Set-Cookie": cookie("", 0, url) });
+      return Jc({ ok: 1 }, 200, [cookie("", 0, url, "sid"), cookie("", 0, url, "ief_session")]);
     }
     if (a === "invitation" && m === "GET") return await invitationGet(db, url);
     if (a === "invitation" && m === "POST") return await invitationPost(db, body);
@@ -901,12 +909,16 @@ export async function onRequest({ request, env }) {
         indicators
       });
     }
-        mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
+    // État de la double authentification, calculé une seule fois et seulement si nécessaire.
+    let mfaOn = null, mfaDone = false;
+    const mfaState = async () => { if (!mfaDone) { mfaOn = await totpOn(db, u.id); mfaDone = true; } return mfaOn; };
+    let mfaReq = false;
+    if (mfaPol > 0) { const on = await mfaState(); mfaReq = on === 0 && (mfaPol === 2 || u.profil === "admin"); }
     if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
-    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
-    if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet, url);
+    if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: (await mfaState()) === 1, requis: mfaReq } });
+    if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet);
     if (a === "password" && m === "POST") return await changePassword(db, u, body);
-    if (a === "audit" && m === "GET") return await auditList(db, u, url);
+    if (a === "audit" && m === "GET") return await auditList(db, u);
     if (a === "settings" && m === "GET") { const x = await getSet(db); return J(adm(u) ? { ...x, def: DEF, mail_ok: !!(env.RESEND_API_KEY && (x.mail_from || env.MAIL_FROM)), cron_ok: !!env.CRON_SECRET } : { annee_defaut: x.annee_defaut, mail_domain: x.mail_domain, nom_ia: x.nom_ia, pw_min: x.pw_min, nav_style: x.nav_style }); }
     if (a === "settings" && m === "PUT") {
       if (!adm(u)) return E(403, "Réservé à l'administrateur");
@@ -951,47 +963,4 @@ export async function onRequest({ request, env }) {
     if (a === "ief" && m === "DELETE" && b) {
       const x = await db.prepare("SELECT r, ief, deleted FROM fiches WHERE id = ?").bind(b).first();
       if (!x || x.deleted) return J({ ok: 1 }); if (!vr(u, x.r, x.ief)) return E(403, "Droits insuffisants");
-      await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE id = ?").bind(now(), b).run(); return J({ ok: 1 });
-    }
-    if (a === "etab" && m === "PUT" && b) {
-      const { r, ief, nom } = body;
-      if (!C.REG.includes(r) || !C.IEF.includes(ief) || typeof nom !== "string" || !nom.trim() || nom.length > 150) return E(400, "Données invalides");
-      if (!vr(u, r, ief)) return E(403, "Droits insuffisants");
-      const statut = body.statut || null; if (statut && !STATUTS.includes(statut)) return E(400, "Statut d'établissement invalide");
-      if (r === "dipe") {
-        const code = String(body.code || "").trim().toUpperCase();
-        if (!CODE_RE.test(code)) return E(400, "Code requis (lettres, chiffres, . _ / -, 30 caractères maximum)");
-        if (!C.DT.includes(body.typ)) return E(400, "Type requis : EM, CTP ou CPE");
-        if (!statut) return E(400, "Statut requis : public, privé ou communautaire");
-        if (etIdD(ief, code) !== b) return E(400, "Identifiant incohérent");
-        try {
-          const dup = await db.prepare("SELECT id FROM etab WHERE r = 'dipe' AND code = ? AND deleted = 0 AND id <> ?").bind(code, b).first(); if (dup) return E(409, "Ce code est déjà attribué à un autre établissement");
-          await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, code, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, code = excluded.code, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom.replace(/\s+/g, " ").trim(), body.typ, statut, code, now()).run();
-        } catch (e) { if (/code/i.test(String(e && e.message))) return E(409, MIG12); throw e; }
-        return J({ ok: 1 });
-      }
-      if (etId(r, ief, nom) !== b) return E(400, "Identifiant incohérent");
-      const typ = r === "sec" ? body.typ : null; if (r === "sec" && !["long", "court"].includes(typ)) return E(400, "Type de lycée requis (cycle long ou cycle court)");
-      try {
-        if (statut) await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, statut, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, statut = excluded.statut, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, statut, now()).run();
-        else await db.prepare("INSERT INTO etab(id, r, ief, nom, typ, ts, deleted) VALUES(?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE SET nom = excluded.nom, typ = excluded.typ, ts = excluded.ts, deleted = 0").bind(b, r, ief, nom, typ, now()).run();
-      } catch (e) { if (/statut/i.test(String(e && e.message))) return E(409, "Migration 0007 non appliquée sur la base D1 (colonne statut manquante)."); throw e; }
-      return J({ ok: 1 });
-    }
-    if (a === "etab" && m === "DELETE" && b) {
-      const x = await db.prepare("SELECT r, ief, nom, deleted FROM etab WHERE id = ?").bind(b).first();
-      if (!x || x.deleted) return J({ ok: 1 }); if (!vr(u, x.r, x.ief)) return E(403, "Droits insuffisants");
-      const t = now();
-      if (x.r === "dipe") { await db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b).run(); return J({ ok: 1 }); }
-      await db.batch([db.prepare("UPDATE etab SET deleted = 1, ts = ? WHERE id = ?").bind(t, b), db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts = ? WHERE r = ? AND ief = ? AND com = ? AND deleted = 0").bind(t, x.r, x.ief, x.nom)]);
-      return J({ ok: 1 });
-    }
-    if (a === "cal" && m === "PUT" && b) {
-      const { an, r, date } = body;
-      if (!planif(u)) return E(403, "Droits insuffisants");
-      if (!C.F[r] || !/^\d{4}-\d{4}$/.test(an) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || b !== an + "_" + r) return E(400, "Données invalides");
-      await db.prepare("INSERT INTO cal(id, an, r, date, ts) VALUES(?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET date = excluded.date, ts = excluded.ts").bind(b, an, r, date, now()).run(); await audit(db, u.email, "Calendrier de collecte", an + " · " + r, "Date limite : " + date); return J({ ok: 1 });
-    }
-    return E(404, "Route API inconnue : " + url.pathname);
-  } catch (e) { console.error(e); return E(500, "Erreur serveur"); }
-}
+      await db.prepare("UPDATE fiches SET deleted = 1, data = '{}', ts
