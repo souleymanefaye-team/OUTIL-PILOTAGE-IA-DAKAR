@@ -901,7 +901,7 @@ export async function onRequest({ request, env }) {
         indicators
       });
     }
-    const mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
+        mfaSet = await getSetC(db), mfaPol = +mfaSet.mfa_obligatoire || 0, mfaOn = mfaPol ? await totpOn(db, u.id) : null, mfaReq = mfaPol > 0 && mfaOn === 0 && (mfaPol === 2 || u.profil === "admin");
     if (mfaReq && !["2fa", "me", "password"].includes(a) && !(a === "settings" && m === "GET")) return J({ error: "La double authentification est obligatoire : activez-la pour continuer.", mfaRequis: true }, 403);
     if (a === "me") return J({ id: u.id, email: u.email, profil: u.profil, droits: u.dr, mustChange: u.mc, version: VERSION, mfa: { on: mfaOn === null ? (await totpOn(db, u.id)) === 1 : mfaOn === 1, requis: mfaReq } });
     if (a === "2fa" && m === "POST") return await mfaApi(db, env, u, b, body, mfaSet, url);
