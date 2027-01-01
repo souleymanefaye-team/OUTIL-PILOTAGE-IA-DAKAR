@@ -33,12 +33,15 @@
   "scripts/creer-admin.mjs": "b5f11acee6bccad6867c50f6d3c6f2b859eeb497384b37be8834044d4ef12b6f",
   "scripts/creer-comptes-test.mjs": "de9ef752989c744291903700ee88aaea4a4bcd25e79f868ee1dbacb189b41aa9",
   "scripts/verifier-depot.mjs": "5749e71adb4714bfd61ea2265b35d1127fde05af3c82da32b12ce0b6b6aeb6c5",
+  "src/index.js": "8079f21894a88a53e82238c9b1514c10e99293dc217a4d04849174dc728c6976",
   "src/config.js": "8a03837e8577f2c082dc0d416cf2d265d906aed01fd875d42253b87c6610e791",
   "src/crypto.js": "965fb597321ea444c576f05ee1816afa8fba362b468d222f916b0564a5717200",
   "src/dipe.js": "306f9055285b56445f19eaa3df6a51a9e6d65c5b130b8a4f517df6b3ec04d89b",
   "src/phares.js": "4e6eab71b02e633397dc66ba5ff765e66e770f504f695ed3dc27812b2ca55a23",
   "src/quantum.js": "5a82665f95f4eeafde6e8dc1fb59753f2ff84fa35cd9c5b2a259988b25a654b9",
   "src/totp.js": "8f504d4bdc6df0c3ec49d046b5e7793179a02d0f6e50e318e849f084dbdabcd0",
-  "wrangler.toml": "fd28cc7b7ab20e60cce3385a5ce140953da329c59b7627dfffe57ef16847112c"
+  "tests/worker-entry.test.js": "97d8a116e894d062ae8b2fb8acfe8412d4776d50816f2531971d8630acd85a44",
+  "wrangler.toml": "fd28cc7b7ab20e60cce3385a5ce140953da329c59b7627dfffe57ef16847112c",
+  "wrangler.worker.toml": "d466c1af12a30d5a1de15ddaafbe4651fe511c66960dd208585411f4d873a55e"
  }
 }

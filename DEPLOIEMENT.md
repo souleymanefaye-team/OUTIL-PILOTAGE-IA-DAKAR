@@ -8,6 +8,10 @@
 5. L'accueil est la « Vue d'ensemble » de `public/tableau-de-bord.html` (aucune dépendance externe hors police Inter et lecteur Excel à la demande).
    L'ancienne adresse `/accueil` redirige vers `/tableau-de-bord`.
 
+Worker Cloudflare existant : le build déploie avec `npx wrangler deploy -c wrangler.worker.toml`.
+`src/index.js` envoie `/api/*` au handler API commun et les autres chemins vers les assets statiques.
+Après publication, `/api/version` doit répondre `2027-01-06`.
+
 Fichiers indispensables : `functions/accueil.js`, `functions/api/*.js`, `src/{config,crypto,dipe,quantum,phares}.js`,
 `public/{index,tableau-de-bord}.html`, `public/_routes.json`, `public/logo-ia-dakar.jpg`, `wrangler.toml`.
 IEF de l'Académie : Dakar-Plateau, Grand Dakar, Almadies, Parcelles Assainies (`src/config.js`).
